@@ -1,0 +1,82 @@
+tagline = "Go port of stevebauman/location: IP geolocation with pluggable drivers, fallbacks, MaxMind DB, and testing fakes."
+lead = "Resolves visitor locations in Go and Laravel for Go through ten built-in drivers, ordered fallbacks with a shared lookup deadline, pure-Go MaxMind .mmdb reading, trusted-proxy enforcement, and an in-memory testing fake. Verified against 66 PHP-generated fixtures."
+install = "go get github.com/bowerbird-si/laravel-go-location"
+
+[[feature]]
+title = "Ten built-in drivers"
+text = "Supports ip-api, ip-api Pro, ipinfo, ipinfo Lite, ipdata, ip2location.io, geoPlugin, Kloudend, Cloudflare headers, and MaxMind GeoIP2 (local .mmdb and web service)."
+
+[[feature]]
+title = "Fallbacks and shared deadline"
+text = "Chains primary and fallback drivers in order and bounds the whole lookup with a single TotalTimeout context budget so slow upstreams cannot stall requests."
+
+[[feature]]
+title = "Pure-Go MaxMind reader"
+text = "Reads user-supplied GeoLite2 or GeoIP2 City and Country .mmdb files via an ISC-licensed Go reader, with locale fallback, shared storage refresh, and atomic location:update installs."
+
+[[feature]]
+title = "SSRF and header-spoofing guards"
+text = "Validates IP literals before URL building, blocks redirects and private network dials by default, delegates forwarded headers to Laravel's trusted proxies, and gates Cloudflare headers on trusted peers."
+
+[[feature]]
+title = "No secrets in errors or logs"
+text = "Redacts API tokens, license keys, and Basic Auth credentials across URL errors, String and GoString output, and slog structured logs."
+
+[[feature]]
+title = "Framework-free core and fake"
+text = "Use the root location package and locationtest.Fake from any Go service without importing Laravel, or register laravellocation.New() in Laravel for Go."
+
+[[example]]
+title = "Look up a visitor in a route"
+text = "Register laravellocation.New() and call laravellocation.GetForRequest inside any Laravel for Go handler."
+lang = "go"
+code = '''
+route.Get("/country", func(r *web.Request) *web.Response {
+	position, ok := laravellocation.GetForRequest(r)
+	if !ok {
+		return web.Text("Country unavailable")
+	}
+	return web.Text(position.CountryCode)
+})
+'''
+
+[[example]]
+title = "Test routes with locationtest.Fake"
+text = "Install locationtest.NewFake with exact or wildcard IP patterns inside APP_ENV=testing."
+lang = "go"
+code = '''
+fake := locationtest.NewFake(map[string]location.Position{
+	"192.0.2.*": {CountryCode: "GB", CityName: "Exampleford"},
+})
+
+app := laraveltest.New(t, laravel.Options{
+	Packages: []laravel.Package{
+		laravellocation.New(func(cfg *laravellocation.Config) {
+			cfg.Resolver = fake
+		}),
+	},
+	Routes: routes,
+})
+
+app.WithIP("192.0.2.42").Get("/country").AssertSee("GB")
+'''
+
+[[example]]
+title = "Use the core manager directly"
+text = "Chain drivers and set a total timeout in any Go program without Laravel for Go."
+lang = "go"
+code = '''
+manager, err := location.NewManager(
+	location.WithDriver(location.MaxMindDriver{Config: location.MaxMindConfig{
+		LocalPath: dbPath,
+	}}),
+	location.WithFallbacks(location.IpApiDriver{}),
+	location.WithTotalTimeout(5*time.Second),
+)
+if err != nil {
+	return err
+}
+if pos, ok := manager.Get(ctx, "192.0.2.10"); ok {
+	fmt.Println(pos.CountryCode, pos.CityName)
+}
+'''
