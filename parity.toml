@@ -5,16 +5,17 @@ schema = 1
 [upstream]
 package = "stevebauman/location"
 version = "7.8.2"
-commit = "c6e679bea60ed87d5dc2958bad439eccf262f7e4"     # the full commit SHA of that release
+commit = "c6e679bea60ed87d5dc2958bad439eccf262f7e4"
 license = "MIT"
 url = "https://github.com/stevebauman/location"
 
 [environment]
-# The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
 image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
 php = "8.4"
 
 [environment.packages]
+"geoip2/geoip2" = "v3.5.0"
+"laravel/framework" = "v12.77.0"
 "stevebauman/location" = "v7.8.2"
 
 [regenerate]
@@ -23,19 +24,418 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 66
 source = "self"
 
 [parity]
 level = "partial"
 verified = 2026-12-14
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of stevebauman/location"
+id = "position.make"
+upstream = "Position::make(array $attributes = [])"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/position.json#position-make-camel",
+  "conformance/cases/position.json#position-make-snake",
+  "conformance/cases/position.json#position-make-unknown-ignored",
+]
+
+[[ability]]
+id = "position.is_empty"
+upstream = "Position::isEmpty()"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/position.json#position-is-empty-only-ip-driver",
+  "conformance/cases/position.json#position-is-empty-with-iso-code",
+  "conformance/cases/position.json#position-is-empty-blank-strings",
+]
+
+[[ability]]
+id = "position.to_array"
+upstream = "Position::toArray()"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/position.json#position-to-array-defaults",
+]
+
+[[ability]]
+id = "position.custom_class"
+upstream = "config('location.position')"
+status = "diverged"
+reason = "Go uses a typed Position struct rather than runtime PHP class instantiation; callers extend or post-process positions by wrapping a Driver."
+
+[[ability]]
+id = "manager.get"
+upstream = "LocationManager::get(?string $ip = null)"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-all-drivers-fail",
+]
+
+[[ability]]
+id = "manager.fallback_chain"
+upstream = "Driver::fallback(Driver $handler) and config('location.fallbacks')"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-fallback-on-http-error",
+  "conformance/cases/manager_and_fake.json#manager-fallback-on-empty-json",
+]
+
+[[ability]]
+id = "manager.set_driver"
+upstream = "LocationManager::setDriver(Driver $driver)"
+status = "covered"
+core = true
+tests = [
+  "security_test.go::TestManagerBudgetAndDriverReplacement",
+]
+
+[[ability]]
+id = "manager.drivers"
+upstream = "LocationManager::drivers()"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-drivers-order",
+]
+
+[[ability]]
+id = "manager.driver_not_found"
+upstream = "DriverDoesNotExistException when configured driver does not exist"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-driver-not-found",
+]
+
+[[ability]]
+id = "manager.resolve_request_using"
+upstream = "LocationManager::resolveRequestUsing(callable $callback)"
+status = "covered"
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-resolve-request-using",
+]
+
+[[ability]]
+id = "manager.total_timeout"
+upstream = "config('location.total_timeout') and Deadline budget across fallbacks"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "security_test.go::TestManagerBudgetAndDriverReplacement",
+  "conformance/cases/manager_and_fake.json#total-timeout-none-preserves-options",
+  "conformance/cases/manager_and_fake.json#total-timeout-caps-zero-http-timeout",
+  "conformance/cases/manager_and_fake.json#total-timeout-zero-skips-drivers",
+]
+
+[[ability]]
+id = "manager.macroable"
+upstream = "LocationManager::macro() (Illuminate Macroable)"
+status = "diverged"
+reason = "Go does not support runtime method injection via PHP Macroable; callers extend behaviour with custom Driver implementations or wrapper functions."
+
+[[ability]]
+id = "request.explicit_ip"
+upstream = "LocationRequest::setIp(?string $ip) explicit IP override"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-explicit-ip-overrides-testing",
+]
+
+[[ability]]
+id = "request.client_ip"
+upstream = "LocationRequest::getIp() client IP from HTTP request"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "security_test.go::TestRequestAndCloudflareTrust",
+  "conformance/cases/manager_and_fake.json#manager-client-ip-when-testing-disabled",
+]
+
+[[ability]]
+id = "request.testing_ip"
+upstream = "config('location.testing.enabled') and config('location.testing.ip')"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#manager-testing-ip-enabled",
+]
+
+[[ability]]
+id = "request.testing_default"
+upstream = "config('location.testing.enabled') default true with hardcoded IP"
+status = "diverged"
+reason = "Defaults to disabled (false) with no hardcoded public IP so production applications do not silently geolocate visitors to a testing address unless opted in."
+
+[[ability]]
+id = "request.trusted_proxies"
+upstream = "Client IP extraction through framework trusted-proxy configuration"
+status = "planned"
+core = true
+
+[[ability]]
+id = "fake.exact_ip"
+upstream = "Location::fake(array $responses) exact IP lookup and default fallback"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "locationtest/fake_test.go::TestOrderedFakeAndManager",
+  "conformance/cases/manager_and_fake.json#fake-exact-match",
+  "conformance/cases/manager_and_fake.json#fake-unmatched-returns-false",
+  "conformance/cases/manager_and_fake.json#fake-empty-returns-false",
+]
+
+[[ability]]
+id = "fake.wildcard_ip"
+upstream = "LocationFake::get() wildcard '*' IP matching"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/manager_and_fake.json#fake-wildcard-match",
+  "conformance/cases/manager_and_fake.json#fake-wildcard-ipv6",
+]
+
+[[ability]]
+id = "fake.forwards_manager"
+upstream = "LocationFake forwards non-get calls such as drivers() to LocationManager"
+status = "covered"
+tests = [
+  "locationtest/fake_test.go::TestOrderedFakeAndManager",
+]
+
+[[ability]]
+id = "http.options"
+upstream = "config('location.http.timeout'), connect_timeout, JSON accept, and failure fallback"
+status = "covered"
+core = true
+tests = [
+  "httpclient_test.go::TestConnectBudget",
+  "security_test.go::TestHTTPRedactionAndSizeCap",
+  "security_test.go::TestHTTPDeadlineAndSafeDefaultTransport",
+  "conformance/cases/http_drivers.json#ipapi-http-500-returns-false",
+  "conformance/cases/http_drivers.json#ipapi-empty-json-returns-false",
+]
+
+[[ability]]
+id = "http.custom_client"
+upstream = "HttpDriver::resolveHttpBy(Closure $callback)"
+status = "covered"
+tests = [
+  "security_test.go::TestHTTPDeadlineAndSafeDefaultTransport",
+]
+
+[[ability]]
+id = "driver.ip_api"
+upstream = "Drivers\\IpApi URL and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#ipapi-url-default",
+  "conformance/cases/http_drivers.json#ipapi-hydrate-full",
+  "conformance/cases/http_drivers.json#ipapi-hydrate-null-coords",
+  "conformance/cases/http_drivers.json#ipapi-ipv6-url-and-hydrate",
+]
+
+[[ability]]
+id = "driver.ip_api_pro"
+upstream = "Drivers\\IpApiPro HTTPS URL with location.ip_api.token and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#ipapipro-url-with-token",
+  "conformance/cases/http_drivers.json#ipapipro-hydrate-full",
+]
+
+[[ability]]
+id = "driver.ip_info"
+upstream = "Drivers\\IpInfo URL, optional location.ipinfo.token, loc split, and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#ipinfo-url-no-token",
+  "conformance/cases/http_drivers.json#ipinfo-url-with-token",
+  "conformance/cases/http_drivers.json#ipinfo-hydrate-full",
+  "conformance/cases/http_drivers.json#ipinfo-hydrate-no-loc",
+  "conformance/cases/http_drivers.json#ipinfo-hydrate-single-loc",
+]
+
+[[ability]]
+id = "driver.ip_info_lite"
+upstream = "Drivers\\IpInfoLite URL, optional location.ipinfo.token, and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#ipinfolite-url-no-token",
+  "conformance/cases/http_drivers.json#ipinfolite-url-with-token",
+  "conformance/cases/http_drivers.json#ipinfolite-hydrate-full",
+]
+
+[[ability]]
+id = "driver.ip_data"
+upstream = "Drivers\\IpData URL with location.ipdata.token and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#ipdata-url-with-token",
+  "conformance/cases/http_drivers.json#ipdata-hydrate-full",
+  "conformance/cases/http_drivers.json#ipdata-hydrate-missing-nested",
+]
+
+[[ability]]
+id = "driver.ip2locationio"
+upstream = "Drivers\\Ip2locationio URL with location.ip2locationio.token and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#ip2locationio-url-with-token",
+  "conformance/cases/http_drivers.json#ip2locationio-hydrate-full",
+  "conformance/cases/http_drivers.json#ip2locationio-hydrate-minimal",
+]
+
+[[ability]]
+id = "driver.geo_plugin"
+upstream = "Drivers\\GeoPlugin URL and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#geoplugin-url-default",
+  "conformance/cases/http_drivers.json#geoplugin-hydrate-full",
+]
+
+[[ability]]
+id = "driver.kloudend"
+upstream = "Drivers\\Kloudend URL, optional location.kloudend.token, and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/http_drivers.json#kloudend-url-no-token",
+  "conformance/cases/http_drivers.json#kloudend-url-with-token",
+  "conformance/cases/http_drivers.json#kloudend-hydrate-full",
+]
+
+[[ability]]
+id = "driver.cloudflare"
+upstream = "Drivers\\Cloudflare CF-IP* header hydration and XX/T1/missing fallback"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/cloudflare.json#cloudflare-full-headers",
+  "conformance/cases/cloudflare.json#cloudflare-country-only",
+  "conformance/cases/cloudflare.json#cloudflare-xx-falls-back",
+  "conformance/cases/cloudflare.json#cloudflare-t1-falls-back",
+  "conformance/cases/cloudflare.json#cloudflare-missing-header-falls-back",
+]
+
+[[ability]]
+id = "driver.cloudflare.trusted_proxy"
+upstream = "Drivers\\Cloudflare trusts CF-IP* headers unconditionally from any peer"
+status = "diverged"
+core = true
+reason = "Refuses CF-* headers unless the request arrived from a configured trusted proxy peer or explicit trust opt-in, preventing header spoofing from untrusted clients."
+tests = [
+  "security_test.go::TestRequestAndCloudflareTrust",
+]
+
+[[ability]]
+id = "driver.maxmind.local_city"
+upstream = "Drivers\\MaxMind local City .mmdb lookup and hydration"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/maxmind.json#maxmind-local-city-en",
+  "conformance/cases/maxmind.json#maxmind-local-city-ipv6",
+  "conformance/cases/maxmind.json#maxmind-local-not-found",
+  "conformance/cases/maxmind.json#maxmind-local-missing-metro-is-null",
+]
+
+[[ability]]
+id = "driver.maxmind.local_country"
+upstream = "Drivers\\MaxMind local Country .mmdb lookup (local.type = 'country')"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/maxmind.json#maxmind-local-country",
+]
+
+[[ability]]
+id = "driver.maxmind.locales"
+upstream = "config('location.maxmind.web.locales') with automatic 'en' fallback"
+status = "covered"
+core = true
+tests = [
+  "conformance_core_test.go::TestCoreConformance",
+  "conformance/cases/maxmind.json#maxmind-local-city-locale-de",
+  "conformance/cases/maxmind.json#maxmind-local-city-locale-fallback-en",
+  "conformance/cases/maxmind.json#maxmind-locales-append-en",
+  "conformance/cases/maxmind.json#maxmind-locales-keep-en",
+  "conformance/cases/maxmind.json#maxmind-locales-empty-defaults-en",
+]
+
+[[ability]]
+id = "driver.maxmind.web"
+upstream = "Drivers\\MaxMind GeoIP2 Web Service client (web.enabled, user_id, license_key, options)"
+status = "covered"
+core = true
+tests = [
+  "security_test.go::TestMaxMindWebAuthenticationAndRedaction",
+]
+
+[[ability]]
+id = "driver.maxmind.storage"
+upstream = "LocalMaxMindDatabase shared storage disk refresh, TTL, lock, and atomic install"
+status = "covered"
+tests = [
+  "security_test.go::TestMaxMindStorageRefreshAndAtomicInstall",
+]
+
+[[ability]]
+id = "driver.maxmind.update"
+upstream = "MaxMind::update() archive download, .mmdb discovery, validation, and atomic install"
+status = "covered"
+tests = [
+  "security_test.go::TestMaxMindUpdate",
+  "security_test.go::TestManagerUpdatesDriversInOrder",
+]
+
+[[ability]]
+id = "command.update"
+upstream = "Commands\\Update (location:update) and Drivers\\Updatable"
+status = "planned"
+
+[[ability]]
+id = "provider.config"
+upstream = "LocationServiceProvider and config/location.php environment wiring"
 status = "planned"
 core = true

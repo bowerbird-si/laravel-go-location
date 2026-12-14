@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"country\":\"Exampleland\",\"city\":\"Example City\",\"lat\":50.25,\"lon\":-1.5}")
