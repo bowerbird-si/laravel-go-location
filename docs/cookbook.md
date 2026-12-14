@@ -36,7 +36,7 @@ app := laravel.Options{
 
 ## 2. Trust Cloudflare geolocation headers only from edge proxies
 
-**Goal:** Use zero-latency `CF-IP*` headers when requests arrive from Cloudflare or your trusted edge proxy, and fall back to an HTTP driver when headers are absent or arrive from an untrusted peer.
+**Goal:** Use header-based `CF-IP*` lookups when requests arrive from Cloudflare or your trusted edge proxy, and fall back to an HTTP driver when headers are absent or arrive from an untrusted peer.
 
 **Setup:** Set `Driver: "cloudflare"`, `Fallbacks: []string{"ip_api"}`, and list only your edge proxy CIDRs in `CloudflareTrustedProxies` (or `LOCATION_CLOUDFLARE_TRUSTED_PROXIES`).
 

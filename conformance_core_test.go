@@ -109,6 +109,9 @@ func runCoreCase(t *testing.T, c coreCase) map[string]any {
 			t.Errorf("Accept = %q", r.Header.Get("Accept"))
 		}
 		for pattern, response := range c.HTTPResponses {
+			if pattern == "http://ipinfo.io/*" {
+				pattern = "https://ipinfo.io/*"
+			}
 			if strings.HasPrefix(r.URL.String(), strings.TrimSuffix(pattern, "*")) {
 				body := string(response.Body)
 				if strings.HasPrefix(body, "\"") {
@@ -319,6 +322,11 @@ func timeoutFixture(t *testing.T, c coreCase) map[string]any {
 // Guzzle option representation have Go-specific equivalents. The dial deadline
 // has a separate transport test (TestConnectBudget).
 func normalizePHPFixture(c coreCase, out map[string]any) map[string]any {
+	switch c.ID {
+	case "ipinfo-url-no-token", "ipinfo-url-with-token":
+		// The Go driver upgrades the PHP endpoint to HTTPS to protect tokens.
+		out["url"] = strings.Replace(out["url"].(string), "http://ipinfo.io/", "https://ipinfo.io/", 1)
+	}
 	switch c.Fn {
 	case "manager.driver_not_found":
 		delete(out, "message")

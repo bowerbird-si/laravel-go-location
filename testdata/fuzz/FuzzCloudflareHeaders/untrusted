@@ -1,4 +1,8 @@
 go test fuzz v1
 string("EX")
 string("Exampleford")
+string("198.51.100.1:443")
+string("192.0.2.0/24")
+string("")
+bool(false)
 bool(false)

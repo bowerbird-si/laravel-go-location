@@ -10,9 +10,13 @@ import (
 
 // The quick start: the README shows this example, and CI runs it.
 func Example() {
+	prefixes, _, err := location.ParseTrustedProxies("192.0.2.0/24")
+	if err != nil {
+		panic(err)
+	}
 	manager, err := location.NewManager(
 		location.WithDriver(location.CloudflareDriver{
-			Config: location.CloudflareConfig{TrustAllProxies: true},
+			Config: location.CloudflareConfig{TrustedProxies: prefixes},
 		}),
 		location.WithTotalTimeout(3*time.Second),
 	)
@@ -21,8 +25,8 @@ func Example() {
 	}
 
 	req := location.Request{
-		IP:           "192.0.2.10",
-		TrustedProxy: true,
+		IP:       "192.0.2.10",
+		PeerAddr: "192.0.2.5:443",
 		Headers: map[string][]string{
 			"Cf-Ipcountry": {"GB"},
 			"Cf-Ipcity":    {"Exampleford"},

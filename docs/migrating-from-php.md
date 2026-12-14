@@ -104,9 +104,13 @@ pkg := laravellocation.New(func(cfg *laravellocation.Config) {
 Every `diverged` entry in [`parity.toml`](../parity.toml):
 
 1. **Testing mode defaults to disabled (`request.testing_default`):** `TestingEnabled` defaults to `false` with an empty `TestingIP`. Set `LOCATION_TESTING=true` and an explicit `LOCATION_TESTING_IP` when you want local development lookups to use a fixed address.
-2. **Cloudflare driver requires trusted proxy verification (`driver.cloudflare.trusted_proxy`):** `CloudflareDriver` ignores `CF-IP*` headers unless the direct peer matches `CloudflareConfig.TrustedProxies` (configured via `LOCATION_CLOUDFLARE_TRUSTED_PROXIES`), or `TrustAllProxies` / `Request.TrustedProxy` is explicitly set.
-3. **Typed `Position` struct (`position.custom_class`):** Go returns a typed `location.Position` value rather than instantiating a configured subclass name. Wrap a `location.Driver` to normalize or enrich returned positions.
-4. **No runtime `Macroable` injection (`manager.macroable`):** Extend lookup behaviour in Go by implementing `location.Driver` or wrapping `laravellocation.Resolver` with plain helper functions.
+2. **Cloudflare driver requires trusted proxy verification (`driver.cloudflare.trusted_proxy`):** `CloudflareDriver` ignores `CF-IP*` headers unless the direct peer matches `CloudflareConfig.TrustedProxies` (configured via `LOCATION_CLOUDFLARE_TRUSTED_PROXIES`), or `TrustAllProxies` / `Request.TrustedProxy` is explicitly set, and rejects repeated `CF-*` header values.
+3. **IPinfo uses HTTPS (`driver.ip_info`):** `IpInfoDriver` defaults to `https://ipinfo.io` and requires HTTPS whenever a token is configured.
+4. **Typed `Position` struct (`position.custom_class`):** Go returns a typed `location.Position` value rather than instantiating a configured subclass name. Wrap a `location.Driver` to normalize or enrich returned positions.
+5. **Immutable driver chains (`manager.set_default_driver`):** Construct driver chains through `NewManager` or `laravellocation.New` and swap the primary driver with `SetDriver` rather than re-reading mutable global configuration.
+6. **No runtime `Macroable` injection (`manager.macroable`):** Extend lookup behaviour in Go by implementing `location.Driver` or wrapping `laravellocation.Resolver` with plain helper functions.
+7. **Typed MaxMind web options (`driver.maxmind.web_options`):** `MaxMindConfig` exposes typed `WebHost`, `Locales`, `HTTP`, and `LicenseKey` fields rather than an untyped Guzzle options array or duplicate `web.license_key` alias.
+8. **Environment and struct configuration (`provider.publish_config`):** Laravel for Go configures packages via environment variables and typed `Config` structs instead of publishing a PHP `config/location.php` file.
 
 ## Migration traps
 

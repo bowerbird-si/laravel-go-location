@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -24,9 +25,9 @@ import (
 
 // MaxMindConfig corresponds to PHP's location.maxmind settings.
 type MaxMindConfig struct {
-	LicenseKey       string
+	LicenseKey       string `json:"-"`
 	WebEnabled       bool
-	WebUserID        string
+	WebUserID        string `json:"-"`
 	Locales          []string
 	WebHost          string
 	WebBaseURL       string
@@ -50,6 +51,9 @@ func (c MaxMindConfig) GoString() string { return c.String() }
 // LogValue returns the configuration name for structured logging.
 func (c MaxMindConfig) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
+// MarshalJSON encodes a credential-free description of the MaxMind options.
+func (c MaxMindConfig) MarshalJSON() ([]byte, error) { return json.Marshal(c.String()) }
+
 // MaxMindDriver corresponds to PHP's Drivers\MaxMind. Configure it before use.
 type MaxMindDriver struct{ Config MaxMindConfig }
 
@@ -66,6 +70,9 @@ func (d MaxMindDriver) GoString() string { return d.Name() }
 
 // LogValue returns the driver name for structured logging.
 func (d MaxMindDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
+
+// MarshalJSON encodes only the driver name.
+func (d MaxMindDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
 
 // NormalizeLocales implements PHP's MaxMind::getLocales. For example, ["de"]
 // becomes ["de", "en"]. The input slice is preserved.
@@ -139,6 +146,11 @@ type maxMindRecord struct {
 }
 
 func lookupMMDB(db *maxminddb.Reader, ip netip.Addr, locales []string, localType string) (Position, bool, error) {
+	dbType := db.Metadata.DatabaseType
+	city := strings.Contains(dbType, "City") || strings.Contains(dbType, "Enterprise")
+	if !city && (localType != "country" || !strings.Contains(dbType, "Country")) {
+		return Position{}, false, maxMindError(ErrDatabaseInvalid, "lookup database", "database type does not support configured lookup")
+	}
 	result := db.Lookup(ip)
 	if result.Err() != nil {
 		return Position{}, false, maxMindError(ErrDatabaseInvalid, "lookup database", "")
@@ -201,11 +213,11 @@ func (d MaxMindDriver) lookupWeb(ctx context.Context, ip netip.Addr, locales []s
 		}
 		base = "https://" + host
 	}
-	endpoint, err := endpointURL(base, "/geoip/v2.1/city/"+ip.String(), "")
+	endpoint, err := endpointURL(base, "/geoip/v2.1/city/"+ip.String(), "", true)
 	if err != nil {
 		return Position{}, false, err
 	}
-	body, err := cfg.HTTP.getJSON(ctx, endpoint, d.Name(), cfg.WebUserID, cfg.LicenseKey)
+	body, err := cfg.HTTP.getJSON(ctx, endpoint, d.Name(), url.UserPassword(cfg.WebUserID, cfg.LicenseKey))
 	if err != nil {
 		return Position{}, false, err
 	}
@@ -227,15 +239,16 @@ func (d MaxMindDriver) Update(ctx context.Context) error {
 	if downloadURL == "" {
 		downloadURL = "https://download.maxmind.com/app/geoip_download_by_token?edition_id=GeoLite2-City&license_key={key}&suffix=tar.gz"
 	}
-	downloadURL = strings.ReplaceAll(downloadURL, "{key}", url.QueryEscape(cfg.LicenseKey))
-	if _, err := ValidateBaseURL(downloadURL); err != nil {
+	requireHTTPS := cfg.LicenseKey != "" || strings.Contains(downloadURL, "{key}")
+	endpoint, err := validateEndpoint(strings.ReplaceAll(downloadURL, "{key}", url.QueryEscape(cfg.LicenseKey)), requireHTTPS)
+	if err != nil {
 		return err
 	}
 	db := NewLocalMaxMindDatabase(cfg)
 	if err := os.MkdirAll(db.Directory(), 0700); err != nil {
 		return maxMindError(ErrDatabaseInvalid, "create database directory", "")
 	}
-	resp, err := cfg.HTTP.get(ctx, downloadURL, d.Name(), "", "", "")
+	resp, err := d.download(ctx, endpoint, downloadURL)
 	if err != nil {
 		return err
 	}
@@ -266,6 +279,44 @@ func (d MaxMindDriver) Update(ctx context.Context) error {
 		return maxMindError(ErrDatabaseInvalid, "close update file", "")
 	}
 	return db.Install(ctx, temp.Name())
+}
+
+// MaxMind's download endpoint redirects once to a presigned HTTPS URL.
+func (d MaxMindDriver) download(ctx context.Context, endpoint *url.URL, template string) (*http.Response, error) {
+	resp, err := d.Config.HTTP.request(ctx, endpoint.String(), d.Name(), "", nil)
+	if err != nil {
+		return nil, err
+	}
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return checkHTTPStatus(resp, d.Name())
+	}
+	location := resp.Header.Get("Location")
+	// Bound the drain even when the redirect body is unexpectedly large.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2048))
+	_ = resp.Body.Close()
+
+	ref, err := url.Parse(location)
+	if err != nil || location == "" || endpoint.Scheme != "https" {
+		return nil, maxMindError(ErrUnsafeURL, "resolve download redirect", "")
+	}
+	base := *endpoint
+	base.RawQuery, base.ForceQuery = "", false
+	target := base.ResolveReference(ref)
+	if strings.Contains(template, "{key}") {
+		// A relative redirect can inherit part of the credential-bearing path.
+		unexpanded, err := url.Parse(template)
+		if err != nil || unexpanded.ResolveReference(ref).EscapedPath() != target.EscapedPath() {
+			return nil, maxMindError(ErrUnsafeURL, "resolve download redirect", "")
+		}
+	}
+	safe, err := validateEndpoint(target.String(), true)
+	if err != nil {
+		return nil, err
+	}
+	return d.Config.HTTP.get(ctx, safe.String(), d.Name(), "", nil)
 }
 
 func extractMMDBArchive(ctx context.Context, src io.Reader, dst io.Writer, maxBytes int64) error {

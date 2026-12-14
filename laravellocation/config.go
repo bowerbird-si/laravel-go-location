@@ -1,6 +1,7 @@
 package laravellocation
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -45,15 +46,15 @@ type Config struct {
 	CloudflareTrustedProxies []string
 
 	// IpApiToken is PHP's location.ip_api.token (IP_API_TOKEN).
-	IpApiToken string
+	IpApiToken string `json:"-"`
 	// IpInfoToken is PHP's location.ipinfo.token (IPINFO_TOKEN).
-	IpInfoToken string
+	IpInfoToken string `json:"-"`
 	// IpDataToken is PHP's location.ipdata.token (IPDATA_TOKEN).
-	IpDataToken string
+	IpDataToken string `json:"-"`
 	// Ip2LocationIOToken is PHP's location.ip2locationio.token (IP2LOCATIONIO_TOKEN).
-	Ip2LocationIOToken string
+	Ip2LocationIOToken string `json:"-"`
 	// KloudendToken is PHP's location.kloudend.token (KLOUDEND_TOKEN).
-	KloudendToken string
+	KloudendToken string `json:"-"`
 	// MaxMind holds PHP's location.maxmind settings.
 	MaxMind MaxMindConfig
 
@@ -73,11 +74,11 @@ type Config struct {
 // MaxMindConfig mirrors PHP's location.maxmind web, local and storage settings.
 type MaxMindConfig struct {
 	// LicenseKey is PHP's location.maxmind.license_key (MAXMIND_LICENSE_KEY).
-	LicenseKey string
+	LicenseKey string `json:"-"`
 	// WebEnabled is PHP's location.maxmind.web.enabled (MAXMIND_WEB_ENABLED).
 	WebEnabled bool
 	// WebUserID is PHP's location.maxmind.web.user_id (MAXMIND_WEB_USER_ID).
-	WebUserID string
+	WebUserID string `json:"-"`
 	// Locales is PHP's location.maxmind.web.locales (MAXMIND_WEB_LOCALES).
 	Locales []string
 	// WebHost is PHP's location.maxmind.web.options.host (MAXMIND_WEB_HOST).
@@ -210,6 +211,9 @@ func (c Config) GoString() string { return c.String() }
 // LogValue describes the PHP location settings for slog without credentials.
 func (c Config) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
+// MarshalJSON encodes a credential-free description of the PHP location settings.
+func (c Config) MarshalJSON() ([]byte, error) { return json.Marshal(c.String()) }
+
 // String describes PHP's MaxMind configuration without credentials.
 func (MaxMindConfig) String() string { return "laravellocation.MaxMindConfig" }
 
@@ -218,6 +222,9 @@ func (c MaxMindConfig) GoString() string { return c.String() }
 
 // LogValue describes PHP's MaxMind configuration for slog without credentials.
 func (c MaxMindConfig) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// MarshalJSON encodes a credential-free description of the PHP location settings.
+func (c MaxMindConfig) MarshalJSON() ([]byte, error) { return json.Marshal(c.String()) }
 
 func (c *Config) readFrom(env *config.Env) {
 	c.Driver = env.String("LOCATION_DRIVER", c.Driver)

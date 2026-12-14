@@ -71,8 +71,8 @@ func (db *LocalMaxMindDatabase) expired() bool {
 	if info, err := os.Stat(db.path); err != nil || !info.Mode().IsRegular() {
 		return true
 	}
-	info, err := os.Stat(db.path + ".checked")
-	return err != nil || time.Since(info.ModTime()) >= db.ttl
+	info, err := os.Lstat(db.path + ".checked")
+	return err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) >= db.ttl
 }
 
 func (db *LocalMaxMindDatabase) refresh(ctx context.Context) error {
@@ -81,8 +81,7 @@ func (db *LocalMaxMindDatabase) refresh(ctx context.Context) error {
 		return maxMindError(ErrDatabaseInvalid, "check shared database version", "")
 	}
 	if _, err := os.Stat(db.path); err == nil {
-		version, err := os.ReadFile(db.path + ".version")
-		if err == nil && string(version) == versionString(modified) {
+		if db.matchesVersion(modified) {
 			return nil
 		}
 	}
@@ -199,20 +198,44 @@ func (db *LocalMaxMindDatabase) locked(ctx context.Context, wait bool, fn func()
 	return fn()
 }
 
+func (db *LocalMaxMindDatabase) matchesVersion(modified time.Time) bool {
+	f, err := openRegularNoFollow(db.path + ".version")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	version, err := io.ReadAll(io.LimitReader(f, 64))
+	return err == nil && string(version) == versionString(modified)
+}
+
 func versionString(modified time.Time) string {
 	return strconv.FormatInt(modified.UnixNano(), 10)
 }
 
 func (db *LocalMaxMindDatabase) writeVersion(modified time.Time) error {
-	if err := os.WriteFile(db.path+".version", []byte(versionString(modified)), 0600); err != nil {
+	if err := db.writeMetadata(".version", versionString(modified)); err != nil {
 		return maxMindError(ErrDatabaseInvalid, "write database version", "")
 	}
 	return nil
 }
 
 func (db *LocalMaxMindDatabase) markChecked() error {
-	if err := os.WriteFile(db.path+".checked", nil, 0600); err != nil {
+	if err := db.writeMetadata(".checked", ""); err != nil {
 		return maxMindError(ErrDatabaseInvalid, "mark database checked", "")
 	}
 	return nil
+}
+
+func (db *LocalMaxMindDatabase) writeMetadata(suffix, value string) error {
+	f, err := os.CreateTemp(db.Directory(), ".maxmind-meta-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(value)
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), db.path+suffix)
 }

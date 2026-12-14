@@ -1,8 +1,11 @@
 package laravellocation_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/bowerbird-si/laravel-go-location"
 	"github.com/bowerbird-si/laravel-go-location/laravellocation"
+	"github.com/bowerbird-si/laravel-go-location/locationtest"
 	laravel "go.laravel.com"
 )
 
@@ -165,20 +169,84 @@ func TestConfigZeroLookupBudgetAndNoFallbacks(t *testing.T) {
 }
 
 func TestConfigRedactsSecrets(t *testing.T) {
-	cfg := laravellocation.DefaultConfig()
-	cfg.IpApiToken = "redact-api"
-	cfg.IpInfoToken = "redact-info"
-	cfg.IpDataToken = "redact-data"
-	cfg.Ip2LocationIOToken = "redact-ip2"
-	cfg.KloudendToken = "redact-kloudend"
-	cfg.MaxMind.LicenseKey = "redact-maxmind"
-	cfg.MaxMind.DownloadURL = "https://example.test/download?key=redact-url"
-	for _, value := range []string{
-		cfg.String(), cfg.GoString(), cfg.LogValue().String(), fmt.Sprintf("%+v %#v", cfg, cfg),
-		cfg.MaxMind.String(), cfg.MaxMind.GoString(), cfg.MaxMind.LogValue().String(),
-	} {
-		if strings.Contains(value, "redact-") {
-			t.Fatal("formatting disclosed a provider credential")
+	pkg := laravellocation.New(func(cfg *laravellocation.Config) {
+		cfg.Driver = "ip_api_pro"
+		cfg.Fallbacks = []string{"ip_info", "ip_info_lite", "ip_data", "ip2locationio", "kloudend", "maxmind"}
+		cfg.IpApiToken = "redact-api"
+		cfg.IpInfoToken = "redact-info"
+		cfg.IpDataToken = "redact-data"
+		cfg.Ip2LocationIOToken = "redact-ip2"
+		cfg.KloudendToken = "redact-kloudend"
+		cfg.MaxMind.LicenseKey = "redact-maxmind"
+		cfg.MaxMind.WebUserID = "redact-user-id"
+		cfg.MaxMind.DownloadURL = "https://example.test/download/redact-path?custom=redact-url"
+	})
+	app := openApp(t, appOptions(t, nil, pkg))
+	ctx := app.Context(t.Context())
+	cfg := laravellocation.ConfigFrom(ctx)
+	drivers := laravellocation.Drivers(ctx)
+	manager := laravellocation.From(ctx)
+	wantNames := "location.Manager{drivers:[ip_api_pro ip_info ip_info_lite ip_data ip2locationio kloudend maxmind]}"
+	if got := fmt.Sprintf("%+v", manager); got != wantNames {
+		t.Errorf("manager representation does not match configured driver order")
+	}
+	for _, value := range []any{drivers, manager, cfg, cfg.MaxMind} {
+		var output bytes.Buffer
+		slog.New(slog.NewJSONHandler(&output, nil)).Info("location settings", "value", value)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, display := range []string{fmt.Sprintf("%+v %#v", value, value), output.String(), string(encoded)} {
+			if strings.Contains(display, "redact-") {
+				t.Errorf("%T disclosed a provider credential", value)
+			}
+		}
+	}
+}
+
+func TestFakeDriverEnvironment(t *testing.T) {
+	fake := locationtest.NewFake(map[string]location.Position{"*": {CountryCode: "GB"}})
+	for _, placement := range []string{"primary", "fallback", "custom resolver", "unused override"} {
+		for _, env := range []string{"production", "testing"} {
+			t.Run(placement+"/"+env, func(t *testing.T) {
+				pkg := laravellocation.New(func(cfg *laravellocation.Config) {
+					cfg.Driver, cfg.Fallbacks = "cloudflare", nil
+					switch placement {
+					case "primary":
+						cfg.Driver = "custom"
+						cfg.Drivers = map[string]location.Driver{"custom": fake.AsDriver()}
+					case "fallback":
+						cfg.Fallbacks = []string{"custom"}
+						cfg.Drivers = map[string]location.Driver{"custom": fake.AsDriver()}
+					case "custom resolver":
+						m, err := location.NewManager(location.WithDriver(fake.AsDriver()))
+						if err != nil {
+							t.Fatal(err)
+						}
+						cfg.Resolver = m
+					case "unused override":
+						cfg.Drivers = map[string]location.Driver{"custom": fake.AsDriver()}
+					}
+				})
+				opts := appOptions(t, map[string]string{"APP_ENV": env}, pkg)
+				if env == "testing" {
+					app := openApp(t, opts)
+					if placement != "unused override" {
+						if p, ok := laravellocation.Get(app.Context(t.Context()), "192.0.2.1"); !ok || p.CountryCode != "GB" {
+							t.Fatalf("testing fake lookup: %+v, %v", p, ok)
+						}
+					}
+					return
+				}
+				app, err := laravel.New(opts)
+				if app != nil {
+					defer app.Close()
+				}
+				if !errors.Is(err, location.ErrInvalidConfig) || !strings.Contains(err.Error(), "APP_ENV=testing") {
+					t.Fatalf("production accepted fake: %v", err)
+				}
+			})
 		}
 	}
 }

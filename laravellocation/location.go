@@ -60,9 +60,16 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	if cfg.Resolver != nil && nilValue(cfg.Resolver) {
 		return invalidConfig("resolver is nil")
 	}
-	if fake, ok := cfg.Resolver.(interface{ IsLocationTestFake() bool }); ok &&
-		fake.IsLocationTestFake() && app.Config().App.Env != config.Testing {
-		return invalidConfig("a location test fake requires APP_ENV=testing")
+	testing := app.Config().App.Env == config.Testing
+	if !testing {
+		if isLocationTestFake(cfg.Resolver) {
+			return invalidConfig("a location test fake requires APP_ENV=testing")
+		}
+		for _, d := range cfg.Drivers {
+			if isLocationTestFake(d) {
+				return invalidConfig("a location test fake requires APP_ENV=testing")
+			}
+		}
 	}
 	options, err := cfg.managerOptions()
 	if err != nil {
@@ -78,9 +85,21 @@ func (p *Package) Register(app *laravel.Registrar) error {
 			return err
 		}
 	}
+	if !testing {
+		for _, d := range resolver.Drivers() {
+			if isLocationTestFake(d) {
+				return invalidConfig("a location test fake requires APP_ENV=testing")
+			}
+		}
+	}
 	app.Services(&service{config: cfg, resolver: resolver})
 	app.Commands(updateCommand{})
 	return nil
+}
+
+func isLocationTestFake(value any) bool {
+	fake, ok := value.(interface{ IsLocationTestFake() bool })
+	return ok && !nilValue(fake) && fake.IsLocationTestFake()
 }
 
 type service struct {

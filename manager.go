@@ -2,6 +2,9 @@ package location
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"sync"
@@ -99,6 +102,34 @@ func (m *Manager) Drivers() []Driver {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return append([]Driver{m.primary}, m.fallbacks...)
+}
+
+func (m *Manager) driverNames() []string {
+	var names []string
+	if m != nil {
+		for _, d := range m.Drivers() {
+			if !missingDriver(d) {
+				names = append(names, d.Name())
+			}
+		}
+	}
+	return names
+}
+
+// String describes the manager using its PHP driver names.
+func (m *Manager) String() string {
+	return fmt.Sprintf("location.Manager{drivers:%v}", m.driverNames())
+}
+
+// GoString describes the manager using its PHP driver names.
+func (m *Manager) GoString() string { return m.String() }
+
+// LogValue describes the manager for structured logging without driver settings.
+func (m *Manager) LogValue() slog.Value { return slog.StringValue(m.String()) }
+
+// MarshalJSON encodes the manager's driver names in lookup order.
+func (m *Manager) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string][]string{"drivers": m.driverNames()})
 }
 
 // ResolveRequestUsing replaces the resolver, as in PHP's LocationManager::resolveRequestUsing.

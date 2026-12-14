@@ -8,14 +8,14 @@
 | --- | --- | --- | --- |
 | `ip_api` | `location.IpApiDriver` | HTTP (`ip-api.com`) | None (default primary) |
 | `ip_api_pro` | `location.IpApiProDriver` | HTTPS (`pro.ip-api.com`) | `IP_API_TOKEN` |
-| `ip_info` | `location.IpInfoDriver` | HTTP (`ipinfo.io`) | Optional `IPINFO_TOKEN` |
+| `ip_info` | `location.IpInfoDriver` | HTTPS (`ipinfo.io`) | Optional `IPINFO_TOKEN` |
 | `ip_info_lite` | `location.IpInfoLiteDriver` | HTTPS (`api.ipinfo.io/lite`) | Optional `IPINFO_TOKEN` |
 | `ip_data` | `location.IpDataDriver` | HTTPS (`api.ipdata.co`) | `IPDATA_TOKEN` |
 | `ip2locationio` | `location.Ip2LocationIODriver` | HTTPS (`api.ip2location.io`) | `IP2LOCATIONIO_TOKEN` |
 | `geo_plugin` | `location.GeoPluginDriver` | HTTP (`www.geoplugin.net`) | None |
 | `kloudend` | `location.KloudendDriver` | HTTPS (`ipapi.co`) | Optional `KLOUDEND_TOKEN` |
 | `cloudflare` | `location.CloudflareDriver` | Request headers (`CF-IP*`) | `LOCATION_CLOUDFLARE_TRUSTED_PROXIES` |
-| `maxmind` | `location.MaxMindDriver` | Local `.mmdb` or GeoIP2 HTTPS | Local `.mmdb` file or `MAXMIND_USER_ID` + `MAXMIND_LICENSE_KEY` |
+| `maxmind` | `location.MaxMindDriver` | Local `.mmdb` or GeoIP2 HTTPS | Local `.mmdb` file or `MAXMIND_WEB_USER_ID` + `MAXMIND_LICENSE_KEY` |
 
 When a driver returns an error, a non-2xx HTTP response, invalid JSON, or an empty `Position`, `Manager` advances to the next configured fallback driver until one succeeds or the lookup deadline expires.
 
@@ -34,7 +34,7 @@ All eight HTTP drivers share `location.HTTPConfig`:
 
 - Unknown (`XX`), Tor (`T1`), and missing `CF-IPCountry` values return not-found and fall back to the next driver.
 - Header values containing CR or LF characters are rejected.
-- **Trusted proxy check:** `CloudflareDriver` refuses `CF-*` headers unless the direct peer (`Request.PeerAddr`) matches `CloudflareConfig.TrustedProxies`, or `TrustAllProxies` / `Request.TrustedProxy` is explicitly enabled. Set `LOCATION_CLOUDFLARE_TRUSTED_PROXIES` to your reverse proxy or Cloudflare CIDRs before using this driver in production.
+- **Trusted proxy check:** `CloudflareDriver` refuses `CF-*` headers unless the direct peer (`Request.PeerAddr`) matches `CloudflareConfig.TrustedProxies`, or `TrustAllProxies` / `Request.TrustedProxy` is explicitly enabled. Set `LOCATION_CLOUDFLARE_TRUSTED_PROXIES` to your reverse proxy or Cloudflare CIDRs and configure your edge proxy to strip or overwrite client-supplied `CF-IP*` headers before using this driver in production.
 
 ## MaxMind driver
 

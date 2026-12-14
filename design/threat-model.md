@@ -18,7 +18,8 @@ Assets protected by this package:
    formatting, or redirect targets.
 4. **Host filesystem and memory** against malicious or corrupted `.tar.gz` / `.mmdb` files and
    unbounded HTTP responses.
-5. **Request latency** against hung upstream providers or unbounded fallback chains.
+5. **Request latency** against hung upstream providers, stalled TLS handshakes, or unbounded
+   fallback chains.
 
 ## Trust boundaries
 
@@ -27,27 +28,34 @@ Assets protected by this package:
   (status, headers, redirects, body), downloaded `.tar.gz` archives, and `.mmdb` database bytes.
 - **Trusted:** application configuration and environment variables, the `go.laravel.com` web
   kernel's `Middleware.Proxies` trusted-proxy evaluation (`*web.Request.IP()`), explicitly
-  configured `Cloudflare.TrustedProxies` CIDRs, and operator-provisioned local/shared `.mmdb` files.
+  configured `Cloudflare.TrustedProxies` CIDRs, an application-owned MaxMind cache directory with
+  trusted ancestors, and operator-provisioned local/shared `.mmdb` files.
 
 ## Threats and mitigations
 
-### 1. SSRF and URL injection
+### 1. SSRF and outbound HTTP security
 
 - **IP interpolation injection:** Every HTTP driver and MaxMind web lookup validates the IP with
-  `netip.ParseAddr` (rejecting zones, whitespace, `/`, `?`, `#`, `@`, `%`, hostnames, and control
-  characters) before formatting the canonical IP into the URL path or query.
-- **Redirect pivoting:** Outbound HTTP clients reject all redirects by default (`CheckRedirect`
-  returns `http.ErrUseLastResponse`), preventing a compromised or MITM upstream from redirecting a
-  request to loopback, RFC 1918, link-local, or cloud metadata (`169.254.169.254`) endpoints or
-  exfiltrating API keys and Basic Auth headers to third-party hosts.
+  `netip.ParseAddr` (rejecting zones, control characters, `/`, `?`, `#`, `@`, `%`, and hostnames)
+  before formatting the canonical IP into the URL path or query.
+- **Redirect pivoting:** Lookup clients refuse all redirects (`CheckRedirect` returns
+  `http.ErrUseLastResponse`). `MaxMindDriver.Update` supports at most one HTTPS redirect handoff for
+  presigned downloads; the follow-up request enforces HTTPS, uses the same verified dial policy, and
+  omits the original license key, `Authorization` header, and `Referer`.
 - **Private-network dialing & DNS rebinding:** The default safe dialer resolves DNS via
-  `net.DefaultResolver.LookupIPAddr`, validates every resolved address, and refuses to dial
-  loopback, private (RFC 1918 / ULA), link-local, unspecified, multicast, CGNAT (`100.64.0.0/10`),
-  or IPv4-mapped IPv6 equivalents. It dials the verified IP literal directly to close TOCTOU DNS
-  rebinding windows. `AllowPrivateTargets` is disabled by default and reserved for explicit tests or
-  private internal mirrors.
-- **URL scheme and host validation:** Custom base URLs and MaxMind download URLs require `http` or
-  `https` schemes with a non-empty host and no embedded userinfo.
+  `net.DefaultResolver.LookupIPAddr`, validates every resolved address against the IANA
+  special-purpose egress policy (blocking loopback, private RFC 1918 / ULA, link-local, cloud
+  metadata, unspecified, multicast, carrier-grade NAT per RFC 6598, benchmarking, documentation,
+  NAT64/6to4 translation, and IPv4-mapped equivalents), and dials the verified IP literal directly
+  to close TOCTOU DNS rebinding windows. `AllowPrivateTargets` is disabled by default and reserved
+  for explicit tests or private internal mirrors. Custom `http.Transport` values own their own
+  dialing, proxy routing, and cancellation.
+- **URL scheme and credential transport:** Custom base URLs and MaxMind download URLs require `http`
+  or `https` schemes with a non-empty host and no embedded userinfo. Requests that transmit provider
+  credentials (tokens, license keys, or Basic Auth) require `https`. Token-free default endpoints
+  for `ip_api` and `geo_plugin` use plain HTTP, which exposes looked-up IPs on the wire and allows
+  on-path tampering; use HTTPS providers or local MaxMind for confidential or tamper-resistant
+  lookups.
 
 ### 2. Header spoofing
 
@@ -56,25 +64,25 @@ Assets protected by this package:
   In `laravellocation`, the client IP comes solely from `*web.Request.IP()`, which enforces the
   framework's `Middleware.Proxies` configuration. In the core package, `RequestFromHTTP` falls back
   only to the direct peer IP from `r.RemoteAddr`.
-- **Cloudflare `CF-IP*` headers:** Unlike PHP `stevebauman/location`, which reads `CF-IPCountry`
-  and related headers unconditionally from any request, `CloudflareDriver` fails closed by default:
-  it refuses `CF-*` headers unless the direct peer (`Request.PeerAddr`) matches a configured
-  `TrustedProxies` CIDR, or `TrustAllProxies` / `Request.TrustedProxy` is explicitly enabled.
-  Header values containing CR/LF control characters are rejected.
-- **Default testing mode:** PHP defaults `location.testing.enabled` to `true` with a hardcoded
-  public IP. Go defaults `Testing.Enabled` to `false` so unconfigured production deployments never
-  silently attribute all visitors to a fixed address.
-- **Test fake outside testing:** `laravellocation` rejects `locationtest.Fake` at startup unless
-  `APP_ENV=testing`.
+- **Cloudflare `CF-IP*` headers:** `CloudflareDriver` fails closed by default and refuses `CF-*`
+  headers unless the direct peer (`Request.PeerAddr`) matches a configured `TrustedProxies` CIDR, or
+  `TrustAllProxies` / `Request.TrustedProxy` is explicitly enabled. The driver rejects repeated
+  `CF-*` values under the same or duplicate header keys, rejects values containing CR or LF, and
+  requires a two-letter ASCII country code excluding `XX` (and `T1`).
+- **Default testing mode:** `TestingEnabled` defaults to `false` with an empty `TestingIP` so
+  unconfigured production deployments never attribute visitors to a fixed address.
+- **Test fake outside testing:** `laravellocation` rejects `locationtest.Fake` and `Fake.AsDriver()`
+  in `Config.Resolver` or driver chains at startup unless `APP_ENV=testing`.
 
 ### 3. Secret leakage in errors and logs
 
-- All HTTP client errors (`*url.Error`) are sanitized with `RedactURL` before returning: userinfo
-  and sensitive query parameters (`key`, `token`, `api-key`, `api_key`, `license_key`, `apikey`,
-  `secret`, `password`) are replaced with `REDACTED`.
-- All driver structs and `laravellocation.Config` implement `String()`, `GoString()`, and
-  `slog.LogValuer` (`LogValue()`) omitting or redacting tokens, license keys, and Basic Auth
-  credentials.
+- HTTP errors returned by drivers expose only a safe error category. `SanitizeError` keeps only
+  the URL origin (`scheme://host`) and a safe category, discarding paths, queries, fragments, and
+  userinfo. `RedactURL` strips userinfo and fragments and redacts query values outside the public
+  allowlist (`fields`, `ip`, `edition_id`, `suffix`).
+- Credential-bearing drivers, `MaxMindConfig`, `laravellocation.Config`, and `*location.Manager`
+  provide credential-free JSON (`MarshalJSON`), formatted strings (`String`/`GoString`), and
+  structured logs (`LogValue`).
 - MaxMind download errors never echo raw upstream response bodies or license keys.
 
 ### 4. Unbounded responses, timeouts, and archive / MMDB parsing
@@ -83,30 +91,39 @@ Assets protected by this package:
   1 MiB; over-limit responses return `ErrResponseTooLarge` and trigger fallback). MaxMind archive
   downloads are capped (default 256 MiB) and extracted `.mmdb` files are capped (default 512 MiB)
   against decompression bombs.
-- **Context deadlines and total timeout:** Every driver honors `ctx`, per-request `Timeout`
-  (default 3s), `ConnectTimeout` (default 3s), and `Manager` `TotalTimeout`. Each driver's timeout
-  and dial timeout are bounded by the remaining lookup budget; expired contexts stop fallback
-  execution immediately.
-- **Tar archive extraction (`MaxMind.Update`):** Rejects non-regular entries (symlinks, hardlinks,
-  devices, FIFOs), path traversal (`..`, absolute paths, clean-path mismatches), and oversized
-  entries. Extracts into a private temporary file in the target directory, validates it by opening
-  with `github.com/oschwald/maxminddb-golang/v2`, and replaces the target atomically via rename
-  under an exclusive `.lock` file.
+- **Context deadlines, TLS handshakes, and total timeout:** Built-in HTTP drivers honor `ctx`,
+  per-request `Timeout` (default 3s), `ConnectTimeout` (default 3s), `TLSHandshakeTimeout`
+  (bounded by `min(ConnectTimeout, Timeout)`), `ResponseHeaderTimeout`, and `Manager`
+  `TotalTimeout`. Dialed sockets close on context cancellation so stalled handshakes do not leak
+  connections. Custom drivers and transports must honor `ctx` themselves.
+- **Tar archive extraction (`MaxMind.Update`):** Accepts only validated relative directories and
+  regular files; rejects non-regular entries (symlinks, hardlinks, devices, FIFOs), path traversal
+  (`..`, absolute paths, Windows separators, NUL bytes), and oversized entries. Extracts into a
+  private temporary file in the target directory, verifies it with `maxminddb.Open` + `Verify()`,
+  and atomically renames it under an exclusive `.lock` file. Sidecar `.version` and `.checked`
+  files are written via temporary file + rename; on Unix, `.version` reads (bounded to 64 bytes)
+  and `.lock` opens refuse symlinks (`O_NOFOLLOW`) and require regular files. Database type is
+  checked against `LocalType`. Note that `Verify()` runs synchronously under the lookup lock and
+  portable locking on non-Unix platforms is process-local.
 - **Binary `.mmdb` parsing:** Delegated to the pure-Go ISC-licensed
-  `github.com/oschwald/maxminddb-golang/v2` reader; fuzz-tested against malformed inputs.
+  `github.com/oschwald/maxminddb-golang/v2` reader.
 
 ## Fuzz targets
 
 - `FuzzParseDriverResponses` — JSON hydration across all HTTP drivers.
-- `FuzzCloudflareHeaders` — `CF-IP*` header parsing and trusted-proxy gating.
+- `FuzzCloudflareHeaders` — `CF-IP*` header parsing, repeated headers, peer/CIDR matching, and trusted-proxy gating.
 - `FuzzMaxMindDB` — `.mmdb` binary parsing and lookup decoding.
+- `FuzzMaxMindWebJSON` — MaxMind GeoIP2 web service JSON decoding and locale fallback.
 - `FuzzExtractMMDBArchive` — gzip/tar `.mmdb` archive extraction hardening.
+- `FuzzValidateIP` — IP validation, driver URL construction, and URL/error redaction.
 
 ## Application responsibilities
 
 - Configure `Middleware.Proxies` in `go.laravel.com` accurately for your reverse proxy topology.
 - Configure `Cloudflare.TrustedProxies` with only your edge proxy / Cloudflare IP ranges before
-  enabling the Cloudflare driver.
+  enabling the Cloudflare driver, and ensure that edge proxy strips or overwrites client-supplied
+  `CF-IP*` headers.
+- Place `MaxMind.LocalPath` in an application-owned directory with trusted parent directories.
 - Supply your own MaxMind `.mmdb` file and license key; never commit GeoLite2 databases to public
   repositories.
 - Rate-limit endpoints that trigger external geolocation lookups to protect provider quotas.

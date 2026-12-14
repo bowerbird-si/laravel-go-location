@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -113,7 +115,9 @@ func TestHTTPRedactionAndSizeCap(t *testing.T) {
 		Op: token, URL: authURL, Err: fmt.Errorf("inner %s: %w", token, context.DeadlineExceeded),
 	})
 	err := location.SanitizeError(wrapped)
-	if strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "REDACTED") || !errors.Is(err, location.ErrTimeout) {
+	var sanitized *url.Error
+	if !errors.As(err, &sanitized) || sanitized.URL != "https://example.test" ||
+		strings.Contains(err.Error(), token) || !errors.Is(err, location.ErrTimeout) {
 		t.Fatalf("unsafe or untyped sanitized error")
 	}
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -128,13 +132,17 @@ func TestHTTPRedactionAndSizeCap(t *testing.T) {
 	for _, d := range drivers {
 		var output bytes.Buffer
 		slog.New(slog.NewJSONHandler(&output, nil)).Info("driver", "config", d)
-		if strings.Contains(fmt.Sprintf("%v %+v %#v %s", d, d, d, output.String()), token) {
+		encoded, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(fmt.Sprintf("%v %+v %#v %s %s", d, d, d, output.String(), encoded), token) {
 			t.Errorf("%s exposes its credential", d.Name())
 		}
 		if d.Name() == "maxmind" {
 			continue
 		}
-		_, _, err := d.Lookup(t.Context(), location.Request{IP: "192.0.2.1"})
+		_, _, err = d.Lookup(t.Context(), location.Request{IP: "192.0.2.1"})
 		if err == nil || strings.Contains(err.Error(), token) {
 			t.Errorf("%s returned an unsafe HTTP error", d.Name())
 		}
@@ -182,6 +190,18 @@ func TestManagerBudgetAndDriverReplacement(t *testing.T) {
 		first > time.Second || second <= 0 || second >= first {
 		t.Fatalf("fallback budget: %+v %v, calls=%d, deadlines=%s/%s", p, ok, calls, first, second)
 	}
+	replacementCalls := 0
+	m.SetDriver(stubDriver{"replacement", func(context.Context, location.Request) (location.Position, bool, error) {
+		replacementCalls++
+		return location.Position{}, false, nil
+	}})
+	if ds := m.Drivers(); len(ds) != 2 || ds[0].Name() != "replacement" || ds[1].Name() != "second" {
+		t.Fatalf("drivers after replacement: %v", ds)
+	}
+	calls = 0
+	if got, ok := m.Get(t.Context(), "203.0.113.7"); !ok || got.Driver != "second" || replacementCalls != 1 || calls != 1 {
+		t.Fatalf("replacement lookup: %+v %v, replacement calls=%d, original/fallback calls=%d", got, ok, replacementCalls, calls)
+	}
 	blocked := stubDriver{"blocked", func(ctx context.Context, _ location.Request) (location.Position, bool, error) {
 		<-ctx.Done()
 		return location.Position{CountryName: "Too late"}, true, nil
@@ -210,7 +230,7 @@ func (d stubDriver) Lookup(ctx context.Context, req location.Request) (location.
 
 func TestMaxMindWebAuthenticationAndRedaction(t *testing.T) {
 	const key = "test-license-key"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, password, ok := r.BasicAuth()
 		if !ok || user != "42" || password != key || r.Header.Get("Accept") != "application/json" {
 			t.Error("web credentials or Accept header missing")
@@ -229,7 +249,7 @@ func TestMaxMindWebAuthenticationAndRedaction(t *testing.T) {
 	defer server.Close()
 	d := location.MaxMindDriver{Config: location.MaxMindConfig{
 		WebEnabled: true, WebUserID: "42", LicenseKey: key, WebBaseURL: server.URL,
-		Locales: []string{"de"}, HTTP: location.HTTPConfig{AllowPrivateTargets: true},
+		Locales: []string{"de"}, HTTP: location.HTTPConfig{HTTPClient: server.Client()},
 	}}
 	p, ok, err := d.Lookup(t.Context(), location.Request{IP: "192.0.2.11"})
 	if err != nil || !ok || p.CountryName != "Vereinigtes Königreich" || p.CityName != "Exampleford" ||
@@ -502,4 +522,322 @@ func TestManagerUpdatesDriversInOrder(t *testing.T) {
 	if got, want := strings.Join(events, ","), "first updating,first,first updated,second updating,second,second failed"; got != want {
 		t.Fatalf("update events = %s, want %s", got, want)
 	}
+}
+
+func TestCloudflareRejectsAmbiguousAndInvalidHeaders(t *testing.T) {
+	proxies, _, err := location.ParseTrustedProxies("192.0.2.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := location.CloudflareDriver{Config: location.CloudflareConfig{TrustedProxies: proxies}}
+	for _, tt := range []struct {
+		name, country string
+		extra         http.Header
+	}{
+		{name: "duplicate country", country: "GB", extra: http.Header{"Cf-Ipcountry": {"GB", "US"}}},
+		{name: "duplicate city", country: "GB", extra: http.Header{"Cf-Ipcity": {"London", "Exampleford"}}},
+		{name: "duplicate unused header", country: "GB", extra: http.Header{"Cf-Ray": {"one", "two"}}},
+		{name: "case collision", country: "GB", extra: http.Header{"cf-ipcountry": {"US"}}},
+		{name: "joined unknown", country: "GB, XX"},
+		{name: "joined countries", country: "US,DE"},
+		{name: "non-ASCII", country: "É"},
+		{name: "too long", country: "USA"},
+		{name: "Tor", country: "T1"},
+		{name: "unknown", country: "xx"},
+		{name: "empty", country: " "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := location.Request{IP: "192.0.2.1", PeerAddr: "192.0.2.5:443", Headers: http.Header{"Cf-Ipcountry": {tt.country}}}
+			for k, values := range tt.extra {
+				req.Headers[k] = values
+			}
+			if _, ok, err := driver.Lookup(t.Context(), req); ok || !errors.Is(err, location.ErrNotFound) {
+				t.Fatalf("invalid headers: %v, %v", ok, err)
+			}
+		})
+	}
+	req := location.Request{PeerAddr: "192.0.2.5:443", Headers: http.Header{"Cf-Ipcountry": {" gb "}}}
+	if p, ok, err := driver.Lookup(t.Context(), req); !ok || err != nil || p.CountryCode != "gb" {
+		t.Fatalf("trimmed lowercase country: %+v, %v, %v", p, ok, err)
+	}
+}
+
+func TestCredentialBearingRequestsRequireHTTPS(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("dispatched an insecure credential-bearing request")
+		return testResponse(200, "{}"), nil
+	})}
+	cfg := location.HTTPDriverConfig{
+		BaseURL: "http://example.test", HTTP: location.HTTPConfig{HTTPClient: client},
+	}
+	req := location.Request{IP: "192.0.2.1"}
+	always := []location.Driver{
+		location.IpApiProDriver(cfg), location.IpDataDriver(cfg), location.Ip2LocationIODriver(cfg),
+		location.MaxMindDriver{Config: location.MaxMindConfig{WebEnabled: true, WebBaseURL: cfg.BaseURL, HTTP: cfg.HTTP}},
+		location.MaxMindDriver{Config: location.MaxMindConfig{WebEnabled: true, WebHost: cfg.BaseURL, HTTP: cfg.HTTP}},
+	}
+	cfg.Token = "test-driver-token"
+	withToken := []location.Driver{
+		location.IpInfoDriver(cfg), location.IpInfoLiteDriver(cfg), location.KloudendDriver(cfg),
+	}
+	for _, d := range append(always, withToken...) {
+		if _, ok, err := d.Lookup(t.Context(), req); ok || !errors.Is(err, location.ErrUnsafeURL) {
+			t.Errorf("%s lookup: %v, %v", d.Name(), ok, err)
+		}
+	}
+	for _, mm := range []location.MaxMindConfig{
+		{DownloadURL: "http://example.test/database", LicenseKey: "test-license-key"},
+		{DownloadURL: "http://example.test/download/{key}/database"},
+	} {
+		mm.LocalPath, mm.HTTP = filepath.Join(t.TempDir(), "local.mmdb"), cfg.HTTP
+		if err := (location.MaxMindDriver{Config: mm}).Update(t.Context()); !errors.Is(err, location.ErrUnsafeURL) {
+			t.Errorf("insecure download: %v", err)
+		}
+	}
+	for _, d := range []interface{ URL(string) (string, error) }{
+		location.IpInfoDriver{BaseURL: cfg.BaseURL},
+		location.IpInfoLiteDriver{BaseURL: cfg.BaseURL},
+		location.KloudendDriver{BaseURL: cfg.BaseURL},
+	} {
+		if endpoint, err := d.URL(req.IP); err != nil || !strings.HasPrefix(endpoint, cfg.BaseURL+"/") {
+			t.Errorf("tokenless endpoint = %q, %v", endpoint, err)
+		}
+	}
+}
+
+func TestStalledTLSHandshakeClosesConnection(t *testing.T) {
+	for _, mode := range []string{"cancel request", "request deadline", "handshake timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+
+			started := make(chan struct{})
+			closed := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					closed <- err
+					return
+				}
+				defer conn.Close()
+				_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+				var hello [1]byte
+				if _, err := io.ReadFull(conn, hello[:]); err != nil {
+					closed <- err
+					return
+				}
+				close(started)
+				_, err = io.Copy(io.Discard, conn)
+				closed <- err // io.Copy returns nil at EOF.
+			}()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := location.HTTPConfig{AllowPrivateTargets: true, Timeout: 10 * time.Second, ConnectTimeout: 10 * time.Second}
+			want := error(location.ErrTimeout)
+			switch mode {
+			case "cancel request":
+				want = context.Canceled
+			case "request deadline":
+				var cancelDeadline context.CancelFunc
+				ctx, cancelDeadline = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancelDeadline()
+			case "handshake timeout":
+				cfg.ConnectTimeout = 200 * time.Millisecond
+			}
+			d := location.IpInfoDriver{BaseURL: "https://" + listener.Addr().String(), HTTP: cfg}
+			result := make(chan error, 1)
+			go func() {
+				_, _, err := d.Lookup(ctx, location.Request{IP: "192.0.2.1"})
+				result <- err
+			}()
+			select {
+			case <-started:
+			case err := <-closed:
+				t.Fatalf("failed to read the TLS ClientHello: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("TLS handshake never started")
+			}
+			if mode == "cancel request" {
+				cancel()
+			}
+			select {
+			case err := <-result:
+				if !errors.Is(err, want) {
+					t.Fatalf("TLS lookup = %v, want %v", err, want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("stalled TLS request did not return promptly")
+			}
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatalf("server did not observe EOF: %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("stalled TLS socket remained open")
+			}
+		})
+	}
+}
+
+func TestURLRedactionDropsDownloadSecrets(t *testing.T) {
+	raw := "https://example.test/download/secret-key/file?custom=secret"
+	var sanitized *url.Error
+	if err := location.SanitizeError(&url.Error{URL: raw, Err: errors.New(raw)}); !errors.As(err, &sanitized) ||
+		sanitized.URL != "https://example.test" || strings.Contains(err.Error(), "secret") {
+		t.Fatal("sanitized error retained a URL path, query, or opaque error")
+	}
+	if err := location.SanitizeError(&url.Error{URL: "%", Err: errors.New(raw)}); !errors.As(err, &sanitized) || sanitized.URL != "REDACTED" {
+		t.Fatal("malformed URL was not redacted")
+	}
+	raw = "https://user:test-secret@example.test/path?custom=test-secret&custom=two&key=test-secret&token=test-secret&api-key=test-secret&license_key=test-secret&fields=country&ip=192.0.2.1&edition_id=GeoLite2-City&suffix=tar.gz#test-secret"
+	redacted, err := url.Parse(location.RedactURL(raw))
+	if err != nil || redacted.User != nil || redacted.Fragment != "" || strings.Contains(redacted.String(), "test-secret") {
+		t.Fatal("redacted URL retained credentials")
+	}
+	query := redacted.Query()
+	for _, name := range []string{"custom", "key", "token", "api-key", "license_key"} {
+		if got := query.Get(name); got != "REDACTED" {
+			t.Errorf("%s was not redacted", name)
+		}
+	}
+	for name, want := range map[string]string{"fields": "country", "ip": "192.0.2.1", "edition_id": "GeoLite2-City", "suffix": "tar.gz"} {
+		if got := query.Get(name); got != want {
+			t.Errorf("public query value %s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestMaxMindLocalDatabaseTypeAndFallback(t *testing.T) {
+	c := maxMindFixture(t)
+	for _, tt := range []struct {
+		database, mode string
+		country, city  string
+	}{
+		{database: "GeoLite2-Country"},
+		{database: "GeoLite2-Country", mode: "city"},
+		{database: "GeoLite2-ASN", mode: "country"},
+		{database: "GeoLite2-Country", mode: "country", country: "GB"},
+		{database: "GeoLite2-City", mode: "country", country: "GB"},
+		{database: "GeoIP2-Enterprise", mode: "country", country: "GB"},
+		{database: "GeoIP2-Enterprise", mode: "city", country: "GB", city: "Exampleford"},
+	} {
+		t.Run(tt.database+"/"+tt.mode, func(t *testing.T) {
+			c.DatabaseType = tt.database
+			driver := location.MaxMindDriver{Config: location.MaxMindConfig{LocalPath: writeSyntheticMMDB(t, c), LocalType: tt.mode}}
+			p, ok, err := driver.Lookup(t.Context(), location.Request{IP: c.IP})
+			if tt.country != "" {
+				if !ok || err != nil || p.CountryCode != tt.country || p.CityName != tt.city {
+					t.Fatalf("valid database mode: %+v, %v, %v", p, ok, err)
+				}
+				return
+			}
+			if ok || !errors.Is(err, location.ErrDatabaseInvalid) {
+				t.Fatalf("incompatible database: %v, %v", ok, err)
+			}
+			fallback := stubDriver{"fallback", func(context.Context, location.Request) (location.Position, bool, error) {
+				return location.Position{CountryCode: "BE"}, true, nil
+			}}
+			m, err := location.NewManager(location.WithDriver(driver), location.WithFallbacks(fallback))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p, ok := m.Get(t.Context(), c.IP); !ok || p.Driver != "fallback" || p.CountryCode != "BE" {
+				t.Fatalf("fallback after incompatible database: %+v, %v", p, ok)
+			}
+		})
+	}
+}
+
+func TestMaxMindDownloadRedirect(t *testing.T) {
+	const key = "test-redirect-license"
+	c := maxMindFixture(t)
+	body := archiveBytes(t, archiveEntry{"edition/file.mmdb", tar.TypeReg, syntheticMMDB(t, c)})
+	for _, tt := range []struct {
+		name, redirect string
+		secondStatus   int
+		wantError      error
+	}{
+		{name: "presigned HTTPS", redirect: "https://cdn.example.test/object?signature=presigned", secondStatus: 200},
+		{name: "relative HTTPS", redirect: "/object?signature=presigned", secondStatus: 200},
+		{name: "HTTP downgrade", redirect: "http://cdn.example.test/object", wantError: location.ErrUnsafeURL},
+		{name: "userinfo", redirect: "https://user:password@cdn.example.test/object", wantError: location.ErrUnsafeURL},
+		{name: "inherited key path", redirect: "next-object", wantError: location.ErrUnsafeURL},
+		{name: "double redirect", redirect: "https://cdn.example.test/object?signature=presigned", secondStatus: 302},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "local.mmdb")
+			calls := 0
+			firstBody := &trackedResponseBody{Reader: strings.NewReader("redirect")}
+			d := location.MaxMindDriver{Config: location.MaxMindConfig{
+				LocalPath: filename, LicenseKey: key,
+				DownloadURL: "https://download.example.test/download/{key}/start?license_key={key}",
+				HTTP: location.HTTPConfig{HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					switch calls {
+					case 1:
+						if r.Method != http.MethodGet || r.URL.Query().Get("license_key") != key {
+							t.Error("initial download omitted its license key")
+						}
+						return &http.Response{StatusCode: 302, Header: http.Header{"Location": {tt.redirect}}, Body: firstBody}, nil
+					case 2:
+						if tt.secondStatus == 0 {
+							t.Fatal("sent a request to an unsafe redirect target")
+						}
+						if !firstBody.closed || r.Method != http.MethodGet || r.URL.Path != "/object" ||
+							r.URL.Query().Get("signature") != "presigned" || strings.Contains(r.URL.String(), key) ||
+							r.Header.Get("Authorization") != "" || r.Header.Get("Referer") != "" {
+							t.Error("redirect handoff retained credentials or left the first body open")
+						}
+						resp := testResponse(tt.secondStatus, string(body))
+						resp.Header = http.Header{"Location": {"https://third.example.test/object"}}
+						return resp, nil
+					default:
+						t.Fatal("followed more than one redirect")
+						return nil, nil
+					}
+				})}},
+			}}
+			err := d.Update(t.Context())
+			switch {
+			case tt.wantError != nil:
+				if !errors.Is(err, tt.wantError) || calls != 1 {
+					t.Fatalf("unsafe redirect: calls=%d, error=%v", calls, err)
+				}
+			case tt.secondStatus == 302:
+				if err == nil || !strings.Contains(err.Error(), "302") || calls != 2 {
+					t.Fatalf("double redirect: calls=%d, error=%v", calls, err)
+				}
+			default:
+				if err != nil || calls != 2 {
+					t.Fatalf("valid redirect: calls=%d, error=%v", calls, err)
+				}
+				if p, ok, err := d.Lookup(t.Context(), location.Request{IP: c.IP}); !ok || err != nil || p.CityName != "Exampleford" {
+					t.Fatalf("redirected install: %+v, %v, %v", p, ok, err)
+				}
+			}
+			if !firstBody.closed {
+				t.Fatal("redirect body remained open")
+			}
+			if err != nil {
+				if _, err := os.Stat(filename); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("failed redirect published a database")
+				}
+			}
+		})
+	}
+}
+
+type trackedResponseBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedResponseBody) Close() error {
+	b.closed = true
+	return nil
 }

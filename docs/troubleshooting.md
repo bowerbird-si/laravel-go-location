@@ -40,7 +40,7 @@ Diagnose common setup, proxy, MaxMind, timeout, and testing errors when running 
 
 **Cause:** The default safe dialer blocks loopback, private (RFC 1918 / ULA), link-local, and CGNAT destinations to prevent SSRF.
 
-**Fix:** In tests, either pass `HTTPConfig{HTTPClient: server.Client()}` or set `HTTPConfig{AllowPrivateTargets: true}` on the test driver. Never enable `AllowPrivateTargets` for untrusted endpoints in production.
+**Fix:** In tests against a plain `httptest.NewServer`, set `HTTPConfig{AllowPrivateTargets: true}` (or pass an `HTTPClient` with a non-nil custom `Transport`, since `server.Client()` leaves `Transport` nil for plain HTTP servers). Never enable `AllowPrivateTargets` for untrusted endpoints in production.
 
 ## Startup fails when installing `locationtest.Fake`
 

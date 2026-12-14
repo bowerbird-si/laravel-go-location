@@ -39,6 +39,7 @@ func TestMaxMindSharedStorage(t *testing.T) {
 		opts := appOptions(t, map[string]string{
 			"LOCATION_DRIVER": "maxmind", "LOCATION_FALLBACKS": "none",
 			"MAXMIND_STORAGE_DISK": "local", "MAXMIND_STORAGE_PATH": "shared/synthetic.mmdb",
+			"MAXMIND_LOCAL_TYPE": "country",
 			"MAXMIND_LOCAL_PATH": localPath, "MAXMIND_LOCAL_URL": "https://download.example.test/database.tar.gz",
 		}, pkg)
 		opts.Configure = func(cfg *config.Config, _ *config.Env) {

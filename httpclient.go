@@ -49,7 +49,15 @@ func ValidateBaseURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// RedactURL removes userinfo, fragments, and known credential parameters from a URL's display form.
+func validateEndpoint(raw string, requireHTTPS bool) (*url.URL, error) {
+	u, err := ValidateBaseURL(raw)
+	if err == nil && requireHTTPS && u.Scheme != "https" {
+		return nil, &Error{Kind: ErrUnsafeURL, Op: "require HTTPS"}
+	}
+	return u, err
+}
+
+// RedactURL removes userinfo and fragments and redacts query values outside the public allowlist.
 func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Opaque != "" || u.Hostname() == "" {
@@ -61,7 +69,8 @@ func RedactURL(raw string) string {
 	}
 	for key := range query {
 		switch strings.ToLower(key) {
-		case "key", "token", "api-key", "api_key", "license_key", "apikey", "secret", "password":
+		case "fields", "ip", "edition_id", "suffix":
+		default:
 			query.Set(key, "REDACTED")
 		}
 	}
@@ -71,7 +80,7 @@ func RedactURL(raw string) string {
 	return u.String()
 }
 
-// SanitizeError produces a safe HTTP error. It retains a redacted URL and known
+// SanitizeError produces a safe HTTP error. It retains only the URL origin and known
 // error categories, discarding opaque wrapper and transport messages that may echo credentials.
 func SanitizeError(err error) error {
 	if err == nil {
@@ -80,7 +89,12 @@ func SanitizeError(err error) error {
 	kind := httpErrorKind(err)
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr != nil {
-		return &url.Error{Op: "request", URL: RedactURL(urlErr.URL), Err: kind}
+		origin := "REDACTED"
+		if u, err := url.Parse(urlErr.URL); err == nil && u.Opaque == "" && u.Hostname() != "" &&
+			(u.Scheme == "http" || u.Scheme == "https") {
+			origin = u.Scheme + "://" + u.Host
+		}
+		return &url.Error{Op: "request", URL: origin, Err: kind}
 	}
 	return &Error{Kind: kind, Op: "request"}
 }
@@ -117,16 +131,24 @@ func (cfg HTTPConfig) client(ctx context.Context) *http.Client {
 		if timeout <= 0 {
 			timeout = 3 * time.Second
 		}
-		dial := safeDialer(min(timeout, cfg.Timeout), cfg.AllowPrivateTargets)
+		timeout = min(timeout, cfg.Timeout)
+		dial := safeDialer(timeout, cfg.AllowPrivateTargets)
 		client.Transport = &http.Transport{
 			// net/http detaches the dial context from the request deadline
 			// to share dials. This transport belongs to a single request.
 			DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
-				return dial(ctx, network, addr)
+				conn, err := dial(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+				return &requestConn{Conn: conn, stop: stop}, nil
 			},
-			ForceAttemptHTTP2:  true,
-			DisableKeepAlives:  true,
-			DisableCompression: true,
+			TLSHandshakeTimeout:   timeout,
+			ResponseHeaderTimeout: cfg.Timeout,
+			ForceAttemptHTTP2:     true,
+			DisableKeepAlives:     true,
+			DisableCompression:    true,
 		}
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -136,22 +158,83 @@ func (cfg HTTPConfig) client(ctx context.Context) *http.Client {
 	return &client
 }
 
-var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
-
-func allowedTarget(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierNAT.Contains(ip)
+// requestConn unregisters the cancellation callback when the transport closes the socket.
+type requestConn struct {
+	net.Conn
+	stop func() bool
 }
 
-func safeDialer(timeout time.Duration, allowPrivate bool) func(context.Context, string, string) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: timeout}
+func (c *requestConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
+}
+
+var specialPurposeTargets = [...]netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("100:0:0:1::/64"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("5f00::/16"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+func allowedTarget(ip netip.Addr) bool {
+	// Apply the IPv4 policy to addresses in the IPv4-mapped IPv6 prefix.
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() {
+		return false
+	}
+	for _, prefix := range specialPurposeTargets {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+type dialContextFunc func(context.Context, string, string) (net.Conn, error)
+
+func safeDialer(timeout time.Duration, allowPrivate bool) dialContextFunc {
+	dialer := &net.Dialer{}
+	if allowPrivate {
+		return boundDial(timeout, dialer.DialContext)
+	}
+	return boundDial(timeout, func(ctx context.Context, network, address string) (net.Conn, error) {
+		return dialVerified(ctx, network, address, net.DefaultResolver.LookupIPAddr, dialer.DialContext)
+	})
+}
+
+func boundDial(timeout time.Duration, dial dialContextFunc) dialContextFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		if allowPrivate {
-			return dialer.DialContext(ctx, network, address)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return dialVerified(ctx, network, address, net.DefaultResolver.LookupIPAddr, dialer.DialContext)
+		return dial(ctx, network, address)
 	}
 }
 
@@ -159,7 +242,17 @@ func dialVerified(
 	ctx context.Context,
 	network, address string,
 	resolve func(context.Context, string) ([]net.IPAddr, error),
-	dial func(context.Context, string, string) (net.Conn, error),
+	dial dialContextFunc,
+) (net.Conn, error) {
+	return dialVerifiedWithPolicy(ctx, network, address, resolve, dial, allowedTarget)
+}
+
+func dialVerifiedWithPolicy(
+	ctx context.Context,
+	network, address string,
+	resolve func(context.Context, string) ([]net.IPAddr, error),
+	dial dialContextFunc,
+	allow func(netip.Addr) bool,
 ) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -171,7 +264,7 @@ func dialVerified(
 	}
 	for _, addr := range addrs {
 		ip, ok := netip.AddrFromSlice(addr.IP)
-		if !ok || addr.Zone != "" || !allowedTarget(ip) {
+		if !ok || addr.Zone != "" || !allow(ip.Unmap()) {
 			return nil, ErrSSRFBlocked
 		}
 	}
@@ -191,7 +284,7 @@ func dialVerified(
 	return nil, err
 }
 
-func (cfg HTTPConfig) get(ctx context.Context, endpoint, driver, accept, user, password string) (*http.Response, error) {
+func (cfg HTTPConfig) request(ctx context.Context, endpoint, driver, accept string, credentials *url.Userinfo) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, &Error{Kind: ErrUnsafeURL, Driver: driver, Op: "request"}
@@ -199,13 +292,32 @@ func (cfg HTTPConfig) get(ctx context.Context, endpoint, driver, accept, user, p
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	if user != "" || password != "" {
-		req.SetBasicAuth(user, password)
+	if credentials != nil {
+		if req.URL.Scheme != "https" {
+			return nil, &Error{Kind: ErrUnsafeURL, Driver: driver, Op: "require HTTPS"}
+		}
+		password, _ := credentials.Password()
+		req.SetBasicAuth(credentials.Username(), password)
 	}
 	resp, err := cfg.client(ctx).Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return nil, &Error{Kind: httpErrorKind(err), Driver: driver, Op: "request"}
 	}
+	return resp, nil
+}
+
+func (cfg HTTPConfig) get(ctx context.Context, endpoint, driver, accept string, credentials *url.Userinfo) (*http.Response, error) {
+	resp, err := cfg.request(ctx, endpoint, driver, accept, credentials)
+	if err != nil {
+		return nil, err
+	}
+	return checkHTTPStatus(resp, driver)
+}
+
+func checkHTTPStatus(resp *http.Response, driver string) (*http.Response, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
 		return nil, &Error{Kind: errHTTP, Driver: driver, Op: "request", Message: "status " + strconv.Itoa(resp.StatusCode)}
@@ -213,8 +325,8 @@ func (cfg HTTPConfig) get(ctx context.Context, endpoint, driver, accept, user, p
 	return resp, nil
 }
 
-func (cfg HTTPConfig) getJSON(ctx context.Context, endpoint, driver, user, password string) ([]byte, error) {
-	resp, err := cfg.get(ctx, endpoint, driver, "application/json", user, password)
+func (cfg HTTPConfig) getJSON(ctx context.Context, endpoint, driver string, credentials *url.Userinfo) ([]byte, error) {
+	resp, err := cfg.get(ctx, endpoint, driver, "application/json", credentials)
 	if err != nil {
 		return nil, err
 	}

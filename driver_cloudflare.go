@@ -56,23 +56,20 @@ func (d CloudflareDriver) Lookup(ctx context.Context, req Request) (Position, bo
 		if !strings.HasPrefix(key, "cf-") {
 			continue
 		}
-		for _, value := range values {
-			if strings.ContainsAny(key, "\r\n") || strings.ContainsAny(value, "\r\n") {
-				return Position{}, false, &Error{Kind: ErrNotFound, Driver: d.Name(), Op: "lookup", Message: "invalid Cloudflare header"}
-			}
-		}
 		if len(values) == 0 {
 			continue
 		}
-		if _, exists := headers[key]; exists {
+		if _, exists := headers[key]; exists || len(values) > 1 {
 			return Position{}, false, &Error{Kind: ErrNotFound, Driver: d.Name(), Op: "lookup", Message: "ambiguous Cloudflare header"}
+		}
+		if strings.ContainsAny(key, "\r\n") || strings.ContainsAny(values[0], "\r\n") {
+			return Position{}, false, &Error{Kind: ErrNotFound, Driver: d.Name(), Op: "lookup", Message: "invalid Cloudflare header"}
 		}
 		headers[key] = values[0]
 	}
 	country := strings.TrimSpace(headers["cf-ipcountry"])
-	switch strings.ToUpper(country) {
-	case "", "XX", "T1":
-		return Position{}, false, nil
+	if len(country) != 2 || !asciiLetter(country[0]) || !asciiLetter(country[1]) || strings.EqualFold(country, "XX") {
+		return Position{}, false, &Error{Kind: ErrNotFound, Driver: d.Name(), Op: "lookup", Message: "invalid Cloudflare country code"}
 	}
 	postal := headers["cf-postal-code"]
 	return Position{
@@ -81,6 +78,10 @@ func (d CloudflareDriver) Lookup(ctx context.Context, req Request) (Position, bo
 		RegionName: headers["cf-region"], RegionCode: headers["cf-region-code"],
 		ZipCode: postal, PostalCode: postal, Timezone: headers["cf-timezone"],
 	}, true, nil
+}
+
+func asciiLetter(b byte) bool {
+	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }
 
 func (d CloudflareDriver) trustsPeer(peer string) bool {

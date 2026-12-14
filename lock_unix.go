@@ -11,7 +11,7 @@ import (
 )
 
 func lockDatabase(ctx context.Context, name string, wait bool) (func(), error) {
-	lock, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := openRegular(name, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -33,4 +33,25 @@ func lockDatabase(ctx context.Context, name string, wait bool) (func(), error) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func openRegularNoFollow(name string) (*os.File, error) {
+	return openRegular(name, os.O_RDONLY, 0)
+}
+
+func openRegular(name string, flags int, perm os.FileMode) (*os.File, error) {
+	// Nonblocking open lets the descriptor check reject a FIFO without waiting.
+	file, err := os.OpenFile(name, flags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, perm)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && info.Mode().IsRegular() {
+		return file, nil
+	}
+	_ = file.Close()
+	if err == nil {
+		err = errors.New("database sidecar is not a regular file")
+	}
+	return nil, err
 }

@@ -14,7 +14,7 @@ import (
 // BaseURL can include a path prefix. Leave it empty to use the provider endpoint.
 type HTTPDriverConfig struct {
 	BaseURL string
-	Token   string
+	Token   string `json:"-"`
 	HTTP    HTTPConfig
 }
 
@@ -26,6 +26,9 @@ func (c HTTPDriverConfig) GoString() string { return c.String() }
 
 // LogValue returns a credential-free value for structured logging.
 func (c HTTPDriverConfig) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// MarshalJSON encodes a credential-free description of the HTTP options.
+func (c HTTPDriverConfig) MarshalJSON() ([]byte, error) { return json.Marshal(c.String()) }
 
 // IpApiDriver corresponds to PHP's Drivers\IpApi.
 type IpApiDriver HTTPDriverConfig
@@ -52,6 +55,9 @@ func (d IpApiDriver) GoString() string { return d.Name() }
 // LogValue returns the driver name for structured logging.
 func (d IpApiDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
 
+// MarshalJSON encodes only the driver name.
+func (d IpApiDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
+
 // IpApiProDriver corresponds to PHP's Drivers\IpApiPro.
 type IpApiProDriver HTTPDriverConfig
 
@@ -76,6 +82,9 @@ func (d IpApiProDriver) GoString() string { return d.Name() }
 
 // LogValue returns the driver name for structured logging.
 func (d IpApiProDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
+
+// MarshalJSON encodes only the driver name.
+func (d IpApiProDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
 
 // IpInfoDriver corresponds to PHP's Drivers\IpInfo.
 type IpInfoDriver HTTPDriverConfig
@@ -102,6 +111,9 @@ func (d IpInfoDriver) GoString() string { return d.Name() }
 // LogValue returns the driver name for structured logging.
 func (d IpInfoDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
 
+// MarshalJSON encodes only the driver name.
+func (d IpInfoDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
+
 // IpInfoLiteDriver corresponds to PHP's Drivers\IpInfoLite.
 type IpInfoLiteDriver HTTPDriverConfig
 
@@ -126,6 +138,9 @@ func (d IpInfoLiteDriver) GoString() string { return d.Name() }
 
 // LogValue returns the driver name for structured logging.
 func (d IpInfoLiteDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
+
+// MarshalJSON encodes only the driver name.
+func (d IpInfoLiteDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
 
 // IpDataDriver corresponds to PHP's Drivers\IpData.
 type IpDataDriver HTTPDriverConfig
@@ -152,6 +167,9 @@ func (d IpDataDriver) GoString() string { return d.Name() }
 // LogValue returns the driver name for structured logging.
 func (d IpDataDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
 
+// MarshalJSON encodes only the driver name.
+func (d IpDataDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
+
 // Ip2LocationIODriver corresponds to PHP's Drivers\Ip2locationio.
 type Ip2LocationIODriver HTTPDriverConfig
 
@@ -176,6 +194,9 @@ func (d Ip2LocationIODriver) GoString() string { return d.Name() }
 
 // LogValue returns the driver name for structured logging.
 func (d Ip2LocationIODriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
+
+// MarshalJSON encodes only the driver name.
+func (d Ip2LocationIODriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
 
 // GeoPluginDriver corresponds to PHP's Drivers\GeoPlugin.
 type GeoPluginDriver HTTPDriverConfig
@@ -202,6 +223,9 @@ func (d GeoPluginDriver) GoString() string { return d.Name() }
 // LogValue returns the driver name for structured logging.
 func (d GeoPluginDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
 
+// MarshalJSON encodes only the driver name.
+func (d GeoPluginDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
+
 // KloudendDriver corresponds to PHP's Drivers\Kloudend.
 type KloudendDriver HTTPDriverConfig
 
@@ -227,6 +251,9 @@ func (d KloudendDriver) GoString() string { return d.Name() }
 // LogValue returns the driver name for structured logging.
 func (d KloudendDriver) LogValue() slog.Value { return slog.StringValue(d.Name()) }
 
+// MarshalJSON encodes only the driver name.
+func (d KloudendDriver) MarshalJSON() ([]byte, error) { return json.Marshal(d.Name()) }
+
 const ipAPIFields = "status,message,country,countryCode,region,regionName,city,zip,lat,lon,timezone,currency,isp,org,as,query"
 
 func driverURL(driver string, cfg HTTPDriverConfig, rawIP string) (string, error) {
@@ -236,28 +263,34 @@ func driverURL(driver string, cfg HTTPDriverConfig, rawIP string) (string, error
 	}
 	addr, token := ip.String(), url.QueryEscape(cfg.Token)
 	var base, suffix, query string
+	var requireHTTPS bool
 	switch driver {
 	case "ip_api":
 		base, suffix, query = "http://ip-api.com", "/json/"+addr, "fields="+ipAPIFields
 	case "ip_api_pro":
+		requireHTTPS = true
 		base, suffix, query = "https://pro.ip-api.com", "/json/"+addr, "key="+token+"&fields="+ipAPIFields
 	case "ip_info", "ip_info_lite":
-		base, suffix = "http://ipinfo.io", "/"+addr
+		base, suffix = "https://ipinfo.io", "/"+addr
 		if driver == "ip_info_lite" {
 			base, suffix = "https://api.ipinfo.io", "/lite/"+addr
 		}
 		if token != "" {
+			requireHTTPS = true
 			query = "token=" + token
 		}
 	case "ip_data":
+		requireHTTPS = true
 		base, suffix, query = "https://api.ipdata.co", "/"+addr, "api-key="+token
 	case "ip2locationio":
+		requireHTTPS = true
 		base, suffix, query = "https://api.ip2location.io", "/", "key="+token+"&ip="+addr
 	case "geo_plugin":
 		base, suffix, query = "http://www.geoplugin.net", "/json.gp", "ip="+addr
 	case "kloudend":
 		base, suffix = "https://ipapi.co", "/"+addr+"/json"
 		if token != "" {
+			requireHTTPS = true
 			query = "key=" + token
 		}
 	default:
@@ -266,11 +299,11 @@ func driverURL(driver string, cfg HTTPDriverConfig, rawIP string) (string, error
 	if cfg.BaseURL != "" {
 		base = cfg.BaseURL
 	}
-	return endpointURL(base, suffix, query)
+	return endpointURL(base, suffix, query, requireHTTPS)
 }
 
-func endpointURL(base, suffix, query string) (string, error) {
-	u, err := ValidateBaseURL(base)
+func endpointURL(base, suffix, query string, requireHTTPS bool) (string, error) {
+	u, err := validateEndpoint(base, requireHTTPS)
 	if err != nil {
 		return "", err
 	}
@@ -291,7 +324,7 @@ func lookupHTTP(ctx context.Context, driver string, cfg HTTPDriverConfig, ip str
 	if err != nil {
 		return Position{}, false, err
 	}
-	body, err := cfg.HTTP.getJSON(ctx, endpoint, driver, "", "")
+	body, err := cfg.HTTP.getJSON(ctx, endpoint, driver, nil)
 	if err != nil {
 		return Position{}, false, err
 	}

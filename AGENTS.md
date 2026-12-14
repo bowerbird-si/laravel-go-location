@@ -1,6 +1,6 @@
 # laravel-go-location
 
-TODO: one sentence on what laravel-go-location does.
+Go port of `stevebauman/location`: IP address geolocation with pluggable drivers, fallbacks, MaxMind DB, and testing fakes.
 
 This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/8b416dfc6a2a946a566c0adb7120f54e441435e9/STANDARDS.md)
 at the kit commit pinned in `kit.toml`. The skills in `.agents/skills/` teach the workflows; read the
