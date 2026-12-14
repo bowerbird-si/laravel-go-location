@@ -71,7 +71,7 @@ func TestMapFakeConcurrentLookups(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, ok, err := fake.Lookup(ctx, location.Request{IP: "192.0.2.100"}); ok || err == nil {
+	if _, ok, err := fake.AsDriver().Lookup(ctx, location.Request{IP: "192.0.2.100"}); ok || err == nil {
 		t.Fatalf("canceled lookup: %v, %v", ok, err)
 	}
 }

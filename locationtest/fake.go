@@ -25,7 +25,7 @@ type Fake struct {
 	lookups []string
 }
 
-var _ location.Driver = (*Fake)(nil)
+var _ location.Driver = driver{}
 
 // NewFake builds a LocationFake from a map. Exact keys are tried first, then
 // wildcard keys in lexical order. Use NewFakeOrdered for PHP insertion order.
@@ -65,14 +65,13 @@ func (*Fake) IsLocationTestFake() bool { return true }
 
 // Get mirrors PHP's LocationFake::get and records the IP, including unmatched requests.
 func (f *Fake) Get(ctx context.Context, ip string) (location.Position, bool) {
-	pos, ok, _ := f.Lookup(ctx, location.Request{IP: ip})
-	return pos, ok
+	return f.Lookup(ctx, location.Request{IP: ip})
 }
 
-// Lookup implements location.Driver using the same rules as PHP's LocationFake::get.
-func (f *Fake) Lookup(ctx context.Context, req location.Request) (location.Position, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return location.Position{}, false, err
+// Lookup resolves the request IP with PHP's LocationFake::get rules.
+func (f *Fake) Lookup(ctx context.Context, req location.Request) (location.Position, bool) {
+	if ctx.Err() != nil {
+		return location.Position{}, false
 	}
 	ip := req.IP
 	if ip == "" {
@@ -85,10 +84,24 @@ func (f *Fake) Lookup(ctx context.Context, req location.Request) (location.Posit
 		if matches(rule.Pattern, ip) {
 			pos := rule.Position
 			pos.IP = ip
-			return pos, true, nil
+			return pos, true
 		}
 	}
-	return location.Position{}, false, nil
+	return location.Position{}, false
+}
+
+// AsDriver adapts PHP's LocationFake for use in a location.Manager driver chain:
+// location.WithDriver(fake.AsDriver()).
+func (f *Fake) AsDriver() location.Driver { return driver{f} }
+
+type driver struct{ *Fake }
+
+func (d driver) Lookup(ctx context.Context, req location.Request) (location.Position, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return location.Position{}, false, err
+	}
+	pos, ok := d.Fake.Lookup(ctx, req)
+	return pos, ok, ctx.Err()
 }
 
 // Drivers forwards to the optional manager, as in PHP's LocationFake::__call.

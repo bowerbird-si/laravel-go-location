@@ -28,7 +28,7 @@ count = 66
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-14
 
 [[ability]]
@@ -189,8 +189,12 @@ reason = "Defaults to disabled (false) with no hardcoded public IP so production
 [[ability]]
 id = "request.trusted_proxies"
 upstream = "Client IP extraction through framework trusted-proxy configuration"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "laravellocation/location_test.go::TestTrustedProxies",
+  "laravellocation/location_test.go::TestCloudflareTrustedPeer",
+]
 
 [[ability]]
 id = "fake.exact_ip"
@@ -432,10 +436,22 @@ tests = [
 [[ability]]
 id = "command.update"
 upstream = "Commands\\Update (location:update) and Drivers\\Updatable"
-status = "planned"
+status = "covered"
+tests = [
+  "laravellocation/command_test.go::TestUpdateCommand",
+  "laravellocation/storage_test.go::TestMaxMindSharedStorage",
+]
 
 [[ability]]
 id = "provider.config"
 upstream = "LocationServiceProvider and config/location.php environment wiring"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "laravellocation/config_test.go::TestConfigDefaults",
+  "laravellocation/config_test.go::TestConfigEnvironment",
+  "laravellocation/config_test.go::TestConfigRejectsInvalidSettings",
+  "laravellocation/config_test.go::TestConfigZeroLookupBudgetAndNoFallbacks",
+  "laravellocation/config_test.go::TestConfigRedactsSecrets",
+  "laravellocation/location_test.go::TestFakeEnvironmentAndTestingIP",
+]
