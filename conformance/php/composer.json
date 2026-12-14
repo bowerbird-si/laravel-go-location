@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-go-location-conformance",
+    "description": "The PHP oracle for laravel-go-location's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "stevebauman/location": "v7.8.2"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
