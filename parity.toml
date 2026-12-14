@@ -95,8 +95,9 @@ tests = [
 [[ability]]
 id = "manager.set_driver"
 upstream = "LocationManager::setDriver(Driver $driver)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Go SetDriver swaps the primary driver while preserving configured fallbacks and updating Drivers() to reflect the replacement."
 tests = [
   "security_test.go::TestManagerBudgetAndDriverReplacement",
 ]
@@ -204,7 +205,8 @@ reason = "Defaults TestingEnabled to false with an empty TestingIP so deployment
 [[ability]]
 id = "request.get_header"
 upstream = "Request::getHeader(?string $key = null, string|array|null $default = null)"
-status = "covered"
+status = "diverged"
+reason = "Go exposes request headers directly on Request.Headers (standard http.Header) rather than a PHP accessor with a caller-supplied default."
 tests = [
   "security_test.go::TestRequestAndCloudflareTrust",
   "security_test.go::TestCloudflareRejectsAmbiguousAndInvalidHeaders",
@@ -276,7 +278,8 @@ tests = [
 [[ability]]
 id = "http.process"
 upstream = "HttpDriver::process(Request $request)"
-status = "covered"
+status = "diverged"
+reason = "Go HTTP drivers implement Driver.Lookup(ctx, req) returning a typed (Position, bool, error) directly rather than an untyped Fluent map."
 tests = [
   "security_test.go::TestHTTPRedactionAndSizeCap",
   "security_test.go::TestStalledTLSHandshakeClosesConnection",
@@ -400,7 +403,7 @@ id = "driver.cloudflare.trusted_proxy"
 upstream = "Drivers\\Cloudflare header trust scope"
 status = "diverged"
 core = true
-reason = "Refuses CF-* headers unless the direct peer matches configured TrustedProxies or explicit trust opt-in is set, and rejects repeated CF-* header values."
+reason = "Refuses CF-* headers unless the direct peer matches configured TrustedProxies or explicit trust opt-in is set, rejects repeated CF-* header values, and requires a two-letter ASCII country code excluding XX."
 tests = [
   "security_test.go::TestRequestAndCloudflareTrust",
   "security_test.go::TestCloudflareRejectsAmbiguousAndInvalidHeaders",

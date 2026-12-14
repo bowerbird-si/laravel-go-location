@@ -588,11 +588,15 @@ func TestCredentialBearingRequestsRequireHTTPS(t *testing.T) {
 	for _, mm := range []location.MaxMindConfig{
 		{DownloadURL: "http://example.test/database", LicenseKey: "test-license-key"},
 		{DownloadURL: "http://example.test/download/{key}/database"},
+		{DownloadURL: "http://example.test/signed?sig=opaque"},
 	} {
 		mm.LocalPath, mm.HTTP = filepath.Join(t.TempDir(), "local.mmdb"), cfg.HTTP
 		if err := (location.MaxMindDriver{Config: mm}).Update(t.Context()); !errors.Is(err, location.ErrUnsafeURL) {
 			t.Errorf("insecure download: %v", err)
 		}
+	}
+	if _, err := (location.IpApiDriver{BaseURL: "http://example.test/custom?token=opaque"}).URL(req.IP); !errors.Is(err, location.ErrUnsafeURL) {
+		t.Errorf("custom HTTP base URL with query: %v", err)
 	}
 	for _, d := range []interface{ URL(string) (string, error) }{
 		location.IpInfoDriver{BaseURL: cfg.BaseURL},
@@ -720,11 +724,12 @@ func TestMaxMindLocalDatabaseTypeAndFallback(t *testing.T) {
 	}{
 		{database: "GeoLite2-Country"},
 		{database: "GeoLite2-Country", mode: "city"},
+		{database: "GeoLite2-City", mode: "country"},
+		{database: "GeoIP2-Enterprise", mode: "city"},
+		{database: "GeoIP2-Enterprise", mode: "country"},
 		{database: "GeoLite2-ASN", mode: "country"},
+		{database: "GeoLite2-City", mode: "city", country: "GB", city: "Exampleford"},
 		{database: "GeoLite2-Country", mode: "country", country: "GB"},
-		{database: "GeoLite2-City", mode: "country", country: "GB"},
-		{database: "GeoIP2-Enterprise", mode: "country", country: "GB"},
-		{database: "GeoIP2-Enterprise", mode: "city", country: "GB", city: "Exampleford"},
 	} {
 		t.Run(tt.database+"/"+tt.mode, func(t *testing.T) {
 			c.DatabaseType = tt.database
@@ -751,6 +756,30 @@ func TestMaxMindLocalDatabaseTypeAndFallback(t *testing.T) {
 			}
 		})
 	}
+
+	// Installing an incompatible database must fail before replacing a working one.
+	t.Run("install rejects incompatible type without clobbering active db", func(t *testing.T) {
+		activePath := filepath.Join(t.TempDir(), "active.mmdb")
+		cityCase := c
+		cityCase.DatabaseType = "GeoLite2-City"
+		citySrc := writeSyntheticMMDB(t, cityCase)
+		asnCase := c
+		asnCase.DatabaseType = "GeoLite2-ASN"
+		asnSrc := writeSyntheticMMDB(t, asnCase)
+
+		cfg := location.MaxMindConfig{LocalPath: activePath, LocalType: "city"}
+		db := location.NewLocalMaxMindDatabase(cfg)
+		if err := db.Install(t.Context(), citySrc); err != nil {
+			t.Fatalf("install initial city db: %v", err)
+		}
+		if err := db.Install(t.Context(), asnSrc); !errors.Is(err, location.ErrDatabaseInvalid) {
+			t.Fatalf("install incompatible ASN db: err = %v, want ErrDatabaseInvalid", err)
+		}
+		driver := location.MaxMindDriver{Config: cfg}
+		if p, ok, err := driver.Lookup(t.Context(), location.Request{IP: c.IP}); !ok || err != nil || p.CityName != "Exampleford" {
+			t.Fatalf("active city db was clobbered: %+v, %v, %v", p, ok, err)
+		}
+	})
 }
 
 func TestMaxMindDownloadRedirect(t *testing.T) {
@@ -767,6 +796,8 @@ func TestMaxMindDownloadRedirect(t *testing.T) {
 		{name: "HTTP downgrade", redirect: "http://cdn.example.test/object", wantError: location.ErrUnsafeURL},
 		{name: "userinfo", redirect: "https://user:password@cdn.example.test/object", wantError: location.ErrUnsafeURL},
 		{name: "inherited key path", redirect: "next-object", wantError: location.ErrUnsafeURL},
+		{name: "reflected key in query", redirect: "https://cdn.example.test/object?leaked=" + key, wantError: location.ErrUnsafeURL},
+		{name: "reflected key in path", redirect: "https://cdn.example.test/prefix/" + key + "/object", wantError: location.ErrUnsafeURL},
 		{name: "double redirect", redirect: "https://cdn.example.test/object?signature=presigned", secondStatus: 302},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

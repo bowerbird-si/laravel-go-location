@@ -307,6 +307,9 @@ func endpointURL(base, suffix, query string, requireHTTPS bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if u.RawQuery != "" && u.Scheme != "https" {
+		return "", &Error{Kind: ErrUnsafeURL, Op: "parse endpoint"}
+	}
 	u.RawPath = strings.TrimRight(u.EscapedPath(), "/") + suffix
 	u.Path = strings.TrimRight(u.Path, "/") + suffix
 	u.Fragment, u.RawFragment = "", ""

@@ -24,6 +24,7 @@ type StorageDisk interface {
 // LocalMaxMindDatabase is PHP's LocalMaxMindDatabase cache and atomic installer.
 type LocalMaxMindDatabase struct {
 	path        string
+	localType   string
 	disk        StorageDisk
 	storagePath string
 	ttl         time.Duration
@@ -39,8 +40,8 @@ func NewLocalMaxMindDatabase(cfg MaxMindConfig) *LocalMaxMindDatabase {
 		cfg.StorageTTL = time.Hour
 	}
 	return &LocalMaxMindDatabase{
-		path: cfg.LocalPath, disk: cfg.StorageDisk, storagePath: cfg.StoragePath,
-		ttl: cfg.StorageTTL, maxBytes: databaseLimit(cfg.MaxDatabaseBytes),
+		path: cfg.LocalPath, localType: cfg.LocalType, disk: cfg.StorageDisk,
+		storagePath: cfg.StoragePath, ttl: cfg.StorageTTL, maxBytes: databaseLimit(cfg.MaxDatabaseBytes),
 	}
 }
 
@@ -158,9 +159,13 @@ func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, com
 		return maxMindError(ErrDatabaseInvalid, "open candidate database", "")
 	}
 	verifyErr := reader.Verify()
+	dbType := reader.Metadata.DatabaseType
 	closeErr = reader.Close()
 	if verifyErr != nil || closeErr != nil {
 		return maxMindError(ErrDatabaseInvalid, "verify candidate database", "")
+	}
+	if !compatibleMMDBType(dbType, db.localType) {
+		return maxMindError(ErrDatabaseInvalid, "verify candidate database type", "")
 	}
 	if err := ctx.Err(); err != nil {
 		return err

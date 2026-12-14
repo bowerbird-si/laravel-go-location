@@ -145,10 +145,15 @@ type maxMindRecord struct {
 	} `json:"location" maxminddb:"location"`
 }
 
+func compatibleMMDBType(dbType, localType string) bool {
+	if localType == "country" {
+		return strings.Contains(dbType, "Country")
+	}
+	return strings.Contains(dbType, "City")
+}
+
 func lookupMMDB(db *maxminddb.Reader, ip netip.Addr, locales []string, localType string) (Position, bool, error) {
-	dbType := db.Metadata.DatabaseType
-	city := strings.Contains(dbType, "City") || strings.Contains(dbType, "Enterprise")
-	if !city && (localType != "country" || !strings.Contains(dbType, "Country")) {
+	if !compatibleMMDBType(db.Metadata.DatabaseType, localType) {
 		return Position{}, false, maxMindError(ErrDatabaseInvalid, "lookup database", "database type does not support configured lookup")
 	}
 	result := db.Lookup(ip)
@@ -239,8 +244,7 @@ func (d MaxMindDriver) Update(ctx context.Context) error {
 	if downloadURL == "" {
 		downloadURL = "https://download.maxmind.com/app/geoip_download_by_token?edition_id=GeoLite2-City&license_key={key}&suffix=tar.gz"
 	}
-	requireHTTPS := cfg.LicenseKey != "" || strings.Contains(downloadURL, "{key}")
-	endpoint, err := validateEndpoint(strings.ReplaceAll(downloadURL, "{key}", url.QueryEscape(cfg.LicenseKey)), requireHTTPS)
+	endpoint, err := validateEndpoint(strings.ReplaceAll(downloadURL, "{key}", url.QueryEscape(cfg.LicenseKey)), true)
 	if err != nil {
 		return err
 	}
@@ -312,11 +316,36 @@ func (d MaxMindDriver) download(ctx context.Context, endpoint *url.URL, template
 			return nil, maxMindError(ErrUnsafeURL, "resolve download redirect", "")
 		}
 	}
+	if d.Config.LicenseKey != "" && urlContainsSecret(target, d.Config.LicenseKey) {
+		return nil, maxMindError(ErrUnsafeURL, "resolve download redirect", "")
+	}
 	safe, err := validateEndpoint(target.String(), true)
 	if err != nil {
 		return nil, err
 	}
 	return d.Config.HTTP.get(ctx, safe.String(), d.Name(), "", nil)
+}
+
+func urlContainsSecret(u *url.URL, secret string) bool {
+	if secret == "" || u == nil {
+		return false
+	}
+	needles := []string{secret, url.QueryEscape(secret), url.PathEscape(secret)}
+	haystacks := []string{u.String(), u.Path, u.RawPath, u.RawQuery}
+	if decoded, err := url.QueryUnescape(u.RawQuery); err == nil {
+		haystacks = append(haystacks, decoded)
+	}
+	if decoded, err := url.PathUnescape(u.EscapedPath()); err == nil {
+		haystacks = append(haystacks, decoded)
+	}
+	for _, hay := range haystacks {
+		for _, needle := range needles {
+			if needle != "" && strings.Contains(hay, needle) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func extractMMDBArchive(ctx context.Context, src io.Reader, dst io.Writer, maxBytes int64) error {
