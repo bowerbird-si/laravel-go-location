@@ -5,7 +5,7 @@ Install `laravel-go-location`, register the Laravel for Go package, and resolve 
 ## Prerequisites
 
 - Go 1.27 or newer.
-- Laravel for Go `v0.3.0` (only required when importing `laravellocation`; the root `location` and `locationtest` packages have no framework dependency).
+- Laravel for Go `v0.7.0` (only required when importing `laravellocation`; the root `location` and `locationtest` packages have no framework dependency).
 - If you use the local MaxMind driver, supply your own `.mmdb` database file (GeoLite2 data is not bundled in this module).
 
 ## Installation
@@ -53,7 +53,7 @@ func options() laravel.Options {
 
 By default, `laravellocation.New()` reads `LOCATION_*`, `MAXMIND_*`, and provider token environment variables, registers the lookup service, and adds the `location:update` console command.
 
-`GetForRequest` reads the client IP from `*web.Request.IP()`, which respects your application's `Middleware.Proxies` configuration. To look up a specific IP address outside a request handler, call `laravellocation.Get(ctx, "192.0.2.10")`.
+`GetForRequest` reads the client IP from `*web.Request.IP()`, which respects your application's `Middleware.TrustedProxies` configuration. To look up a specific IP address outside a request handler, call `laravellocation.Get(ctx, "192.0.2.10")`.
 
 ## Use the core package without Laravel
 

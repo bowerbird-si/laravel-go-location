@@ -14,9 +14,9 @@ Diagnose common setup, proxy, MaxMind, timeout, and testing errors when running 
 
 **Symptom:** Geolocation returns the data center of your reverse proxy instead of the visitor's location.
 
-**Cause:** `go.laravel.com` ignores `X-Forwarded-For` unless the proxy's address is in `Middleware.Proxies`.
+**Cause:** `go.laravel.com` ignores `X-Forwarded-For` unless the proxy's address is in `Middleware.TrustedProxies`.
 
-**Fix:** Configure `m.Proxies` in `laravel.Options.Middleware` (for example `m.Proxies = []string{"192.0.2.0/24"}`). `laravellocation` intentionally relies on `*web.Request.IP()` and never parses forwarded headers directly.
+**Fix:** Configure `m.TrustedProxies` in `laravel.Options.Middleware` (for example `m.TrustedProxies = []string{"192.0.2.0/24"}`). `laravellocation` intentionally relies on `*web.Request.IP()` and never parses forwarded headers directly.
 
 ## Startup fails with `location.ErrDriverNotFound`
 

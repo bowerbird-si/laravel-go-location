@@ -8,7 +8,7 @@ Every Go recipe on this page is backed by compiled tests in [`laravellocation/co
 
 **Goal:** Determine a visitor's country in a web route behind a load balancer while ignoring spoofed `X-Forwarded-For` headers from untrusted peers.
 
-**Setup:** Configure `m.Proxies` in `laravel.Options.Middleware` with your proxy subnet and register `laravellocation.New()`.
+**Setup:** Configure `m.TrustedProxies` in `laravel.Options.Middleware` with your proxy subnet and register `laravellocation.New()`.
 
 ```go
 app := laravel.Options{
@@ -16,7 +16,7 @@ app := laravel.Options{
 		laravellocation.New(),
 	},
 	Middleware: func(m *laravel.Middleware, _ *config.Config) {
-		m.Proxies = []string{"192.0.2.0/24"}
+		m.TrustedProxies = []string{"192.0.2.0/24"}
 	},
 	Routes: laravel.Routes{
 		Web: func(route *routing.Router, _ *config.Config) {
@@ -32,7 +32,7 @@ app := laravel.Options{
 }
 ```
 
-**How it works and pitfalls:** `go.laravel.com/web` evaluates `X-Forwarded-For` only when `RemoteAddr` matches `m.Proxies` and strips forwarded headers from untrusted peers. `laravellocation.GetForRequest` reads `r.IP()` directly and never parses `X-Forwarded-For` itself. If `m.Proxies` is left empty, `r.IP()` always returns the direct peer IP.
+**How it works and pitfalls:** `go.laravel.com/web` evaluates `X-Forwarded-For` only when `RemoteAddr` matches `m.TrustedProxies` and strips forwarded headers from untrusted peers. `laravellocation.GetForRequest` reads `r.IP()` directly and never parses `X-Forwarded-For` itself. If `m.TrustedProxies` is left empty, `r.IP()` always returns the direct peer IP, except on Laravel Cloud, where it defaults to `*`.
 
 ## 2. Trust Cloudflare geolocation headers only from edge proxies
 

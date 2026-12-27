@@ -55,7 +55,7 @@ pkg := laravellocation.New(func(cfg *laravellocation.Config) {
 
 ```go
 Middleware: func(m *laravel.Middleware, _ *config.Config) {
-	m.Proxies = []string{"192.0.2.0/24"}
+	m.TrustedProxies = []string{"192.0.2.0/24"}
 },
 ```
 

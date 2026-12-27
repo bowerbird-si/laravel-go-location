@@ -101,7 +101,7 @@ func TestTrustedProxies(t *testing.T) {
 				}}
 			})
 			opts := appOptions(t, nil, pkg)
-			opts.Middleware = func(m *laravel.Middleware, _ *config.Config) { m.Proxies = tc.proxies }
+			opts.Middleware = func(m *laravel.Middleware, _ *config.Config) { m.TrustedProxies = tc.proxies }
 			opts.Routes = locationRoute(func(r *web.Request) *web.Response {
 				pos, ok := laravellocation.GetForRequest(r)
 				if !ok || r.Header.Get("CF-IPCountry") != "GB" || r.Header.Get("X-Test") != "original" {
@@ -151,7 +151,7 @@ func TestCloudflareTrustedPeer(t *testing.T) {
 				cfg.Drivers = map[string]location.Driver{"fallback": staticDriver{"fallback"}}
 			}))
 			if tc.trustForwarded {
-				opts.Middleware = func(m *laravel.Middleware, _ *config.Config) { m.Proxies = []string{"192.0.2.0/24"} }
+				opts.Middleware = func(m *laravel.Middleware, _ *config.Config) { m.TrustedProxies = []string{"192.0.2.0/24"} }
 			}
 			opts.Routes = locationRoute(func(r *web.Request) *web.Response {
 				pos, ok := laravellocation.GetForRequest(r)

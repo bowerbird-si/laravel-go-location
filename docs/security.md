@@ -14,7 +14,7 @@ For reporting vulnerabilities privately, see the [security policy](../SECURITY.m
 
 ## Trusted proxies and header spoofing
 
-- **Forwarded headers (`X-Forwarded-For`, `Forwarded`):** Neither `location` nor `laravellocation` parses forwarded headers. `laravellocation.GetForRequest` reads `*web.Request.IP()`, which delegates forwarded-header evaluation strictly to `go.laravel.com`'s `Middleware.Proxies`. Core `location.RequestFromHTTP` falls back only to the direct peer IP from `r.RemoteAddr`.
+- **Forwarded headers (`X-Forwarded-For`, `Forwarded`):** Neither `location` nor `laravellocation` parses forwarded headers. `laravellocation.GetForRequest` reads `*web.Request.IP()`, which delegates forwarded-header evaluation strictly to `go.laravel.com`'s `Middleware.TrustedProxies`. Core `location.RequestFromHTTP` falls back only to the direct peer IP from `r.RemoteAddr`.
 - **Cloudflare `CF-IP*` headers:** `CloudflareDriver` fails closed by default. It refuses to read `CF-IP*` headers unless the direct peer matches `CloudflareConfig.TrustedProxies`, or `TrustAllProxies` / `Request.TrustedProxy` is explicitly opted in. The driver rejects repeated `CF-*` header values and values containing CR or LF, and requires a two-letter ASCII country code excluding `XX`.
 - **Safe defaults:** `TestingEnabled` defaults to `false`, and registration rejects `locationtest.Fake` and drivers returned by `Fake.AsDriver()` in `Config.Resolver` or driver chains outside `APP_ENV=testing`.
 
@@ -33,7 +33,7 @@ For reporting vulnerabilities privately, see the [security policy](../SECURITY.m
 
 ## What your application must still do
 
-- Configure `Middleware.Proxies` in `go.laravel.com` with only the exact proxy IPs/CIDRs in front of your application.
+- Configure `Middleware.TrustedProxies` in `go.laravel.com` with only the exact proxy IPs/CIDRs in front of your application.
 - Configure `LOCATION_CLOUDFLARE_TRUSTED_PROXIES` with only your Cloudflare or edge proxy CIDRs before enabling the `cloudflare` driver, and ensure your trusted edge proxy strips or overwrites client-supplied `CF-IP*` headers before forwarding requests.
 - Place `MaxMind.LocalPath` in an application-owned directory with trusted parent directories.
 - Supply your own MaxMind `.mmdb` file and license key; never commit GeoLite2 databases to public repositories.

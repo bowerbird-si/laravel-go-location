@@ -27,7 +27,7 @@ Assets protected by this package:
   application-supplied IP strings derived from user input, remote HTTP geolocation API responses
   (status, headers, redirects, body), downloaded `.tar.gz` archives, and `.mmdb` database bytes.
 - **Trusted:** application configuration and environment variables, the `go.laravel.com` web
-  kernel's `Middleware.Proxies` trusted-proxy evaluation (`*web.Request.IP()`), explicitly
+  kernel's `Middleware.TrustedProxies` trusted-proxy evaluation (`*web.Request.IP()`), explicitly
   configured `Cloudflare.TrustedProxies` CIDRs, an application-owned MaxMind cache directory with
   trusted ancestors, and operator-provisioned local/shared `.mmdb` files.
 
@@ -62,7 +62,7 @@ Assets protected by this package:
 - **Forwarded headers (`X-Forwarded-For`, `Forwarded`):** Neither the core package nor
   `laravellocation` parses `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, or `CF-Connecting-IP`.
   In `laravellocation`, the client IP comes solely from `*web.Request.IP()`, which enforces the
-  framework's `Middleware.Proxies` configuration. In the core package, `RequestFromHTTP` falls back
+  framework's `Middleware.TrustedProxies` configuration. In the core package, `RequestFromHTTP` falls back
   only to the direct peer IP from `r.RemoteAddr`.
 - **Cloudflare `CF-IP*` headers:** `CloudflareDriver` fails closed by default and refuses `CF-*`
   headers unless the direct peer (`Request.PeerAddr`) matches a configured `TrustedProxies` CIDR, or
@@ -119,7 +119,7 @@ Assets protected by this package:
 
 ## Application responsibilities
 
-- Configure `Middleware.Proxies` in `go.laravel.com` accurately for your reverse proxy topology.
+- Configure `Middleware.TrustedProxies` in `go.laravel.com` accurately for your reverse proxy topology.
 - Configure `Cloudflare.TrustedProxies` with only your edge proxy / Cloudflare IP ranges before
   enabling the Cloudflare driver, and ensure that edge proxy strips or overwrites client-supplied
   `CF-IP*` headers.
