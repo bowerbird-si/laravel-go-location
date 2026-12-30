@@ -919,3 +919,36 @@ func (b *trackedResponseBody) Close() error {
 	b.closed = true
 	return nil
 }
+
+func TestAlternatingLocalDatabases(t *testing.T) {
+	c := maxMindFixture(t)
+	dir := t.TempDir()
+	lookup := func(name string) any {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if err := os.WriteFile(path, syntheticMMDB(t, c), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		driver := location.MaxMindDriver{Config: location.MaxMindConfig{LocalPath: path}}
+		if _, ok, err := driver.Lookup(t.Context(), location.Request{IP: c.IP}); err != nil || !ok {
+			t.Fatalf("%s: %v, %v", name, ok, err)
+		}
+		return location.CachedReaderForTest()
+	}
+	a, b := lookup("a"), lookup("b")
+	if a == nil || b == nil || a == b || lookup("a") != a || lookup("b") != b {
+		t.Fatal("alternating paths must reuse distinct readers")
+	}
+	for _, name := range []string{"c", "d", "e", "f", "g", "h"} {
+		lookup(name)
+	}
+	if lookup("a") != a {
+		t.Fatal("eviction before capacity")
+	}
+	lookup("i")
+	if lookup("a") != a || lookup("b") == b {
+		t.Fatal("expected only the least recently used reader to be evicted")
+	}
+}

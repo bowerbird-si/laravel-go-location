@@ -4,8 +4,8 @@ package location
 func CachedReaderForTest() any {
 	localReaders.Lock()
 	defer localReaders.Unlock()
-	if localReaders.current.reader == nil {
+	if localReaders.readerCache[0].reader == nil {
 		return nil
 	}
-	return localReaders.current.reader
+	return localReaders.readerCache[0].reader
 }

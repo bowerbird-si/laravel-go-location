@@ -143,7 +143,7 @@ func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, com
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
 	localReaders.Lock()
-	old := localReaders.current
+	old := localReaders.get(db.path)
 	localReaders.Unlock()
 	if old.digest == digest {
 		if info, err := os.Stat(db.path); err == nil && old.matches(db.path, info) {
@@ -181,7 +181,7 @@ func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, com
 	localReaders.Lock()
 	err = os.Rename(temp.Name(), db.path)
 	if err == nil {
-		localReaders.current = localReader{db.path, info, reader, digest}
+		localReaders.put(localReader{db.path, info, reader, digest})
 	}
 	localReaders.Unlock()
 	if err != nil {
@@ -254,7 +254,29 @@ func (old localReader) matches(path string, info os.FileInfo) bool {
 
 var localReaders struct {
 	sync.Mutex
-	current localReader
+	readerCache
+}
+
+// Most recently used first. Callers hold the lock only while accessing the
+// cache or opening a file. In-flight lookups keep their own reader reference.
+type readerCache [8]localReader
+
+func (c *readerCache) get(path string) localReader {
+	for i, entry := range c {
+		if entry.path == path {
+			copy(c[1:], c[:i])
+			c[0] = entry
+			return entry
+		}
+	}
+	return localReader{}
+}
+
+func (c *readerCache) put(entry localReader) {
+	if c.get(entry.path).reader == nil {
+		copy(c[1:], c[:len(c)-1])
+	}
+	c[0] = entry
 }
 
 func loadLocalReader(path string, limit int64) (*mmdb.Reader, error) {
@@ -267,7 +289,7 @@ func loadLocalReader(path string, limit int64) (*mmdb.Reader, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, maxMindError(ErrDatabaseInvalid, "open database", "")
 	}
-	old := localReaders.current
+	old := localReaders.get(path)
 	if old.matches(path, info) {
 		return old.reader, nil
 	}
@@ -275,6 +297,6 @@ func loadLocalReader(path string, limit int64) (*mmdb.Reader, error) {
 	if err != nil {
 		return nil, maxMindError(ErrDatabaseInvalid, "open database", "")
 	}
-	localReaders.current = localReader{path: path, info: info, reader: r}
+	localReaders.put(localReader{path: path, info: info, reader: r})
 	return r, nil
 }

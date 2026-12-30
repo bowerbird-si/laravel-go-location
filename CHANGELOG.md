@@ -6,6 +6,10 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Fixed
+
+- Reuse readers when alternating between up to eight local MaxMind database paths. File replacement still refreshes the affected path.
+
 ## [0.4.0] - 2026-12-30
 
 ### Changed
