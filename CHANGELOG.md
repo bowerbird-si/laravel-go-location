@@ -6,6 +6,14 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the exported `Version` constant now reports `0.5.0`.
+
+### Migration from 0.4
+
+Update exact version checks from `location.Version == "0.4.0"` to `location.Version == "0.5.0"`.
+
 ### Fixed
 
 - Reuse readers when alternating between up to eight local MaxMind database paths. File replacement still refreshes the affected path.
