@@ -2,8 +2,8 @@
 # `kit upgrade` updates [kit]; the rest is yours. Reference: the kit's README.
 
 [kit]
-version = "0.3.21"
-commit = "8b416dfc6a2a946a566c0adb7120f54e441435e9"
+version = "0.3.32"
+commit = "01971d3af8faa5b8640f001c40e07d41840d1799"
 
 [package]
 name = "laravel-go-location"
