@@ -38,7 +38,7 @@ All eight HTTP drivers share `location.HTTPConfig`:
 
 ## MaxMind driver
 
-`MaxMindDriver` reads local `.mmdb` files using the pure-Go, ISC-licensed [`github.com/oschwald/maxminddb-golang/v2`](https://github.com/oschwald/maxminddb-golang) reader, or queries the MaxMind GeoIP2 City web service over HTTPS with HTTP Basic Auth.
+`MaxMindDriver` reads local `.mmdb` files using the pure-Go [`laravel-go-mmdb`](https://github.com/bowerbird-si/laravel-go-mmdb) reader, or queries the MaxMind GeoIP2 City web service over HTTPS with HTTP Basic Auth.
 
 No GeoLite2 database is bundled in this module. Supply your own `.mmdb` file or download one with `location:update`.
 
@@ -56,9 +56,16 @@ Set `MAXMIND_WEB_ENABLED=true`, `MAXMIND_WEB_USER_ID`, and `MAXMIND_LICENSE_KEY`
 
 In multi-instance deployments, set `MAXMIND_STORAGE_DISK` to a configured Laravel storage disk (for example `s3` or `local`):
 
-1. Run `location:update` on one worker or release step. `MaxMindDriver.Update` downloads the `.tar.gz` archive (capped at 256 MiB by default), rejects unsafe archive entries, extracts the `.mmdb` file (capped at 512 MiB), verifies it with `maxminddb.Open` + `Verify()`, installs it atomically under a `.lock` file, and publishes it to `MAXMIND_STORAGE_PATH`.
-2. Application instances check `MAXMIND_STORAGE_PATH` once per `MAXMIND_STORAGE_TTL` (default `3600s`), compare the stored `.version` timestamp, and refresh their local cache atomically when newer data is available.
+1. Run `location:update` on one worker or release step. `MaxMindDriver.Update` downloads the `.tar.gz` archive (capped at 256 MiB by default), rejects unsafe archive entries, extracts the `.mmdb` file (capped at 512 MiB), verifies it with `mmdb.Open` + `Verify()`, installs it atomically under a `.lock` file, and publishes it to `MAXMIND_STORAGE_PATH`.
+2. Application instances check `MAXMIND_STORAGE_PATH` once per `MAXMIND_STORAGE_TTL` (default `3600s`), read the object and refresh their local cache atomically when its content changes.
 3. If the shared storage disk is temporarily unreachable, instances continue serving from their last valid local `.mmdb` file.
+
+
+Use exactly one regular `.mmdb` file per gzip archive. After the tar end marker only zero padding is accepted. The supported database types are `GeoLite2-City` and `GeoIP2-City` in city mode, and `GeoLite2-Country` and `GeoIP2-Country` in country mode.
+
+The driver reuses an in-memory reader. Install updates by atomic replacement. A failed verification leaves the previous database in place. Go keeps one reader per process. Alternating between paths reloads the file.
+
+Each refresh reads the shared object once, even if its timestamp is unchanged. Set the TTL with that transfer cost in mind. The local `.version` file contains the lowercase SHA-256 digest of the installed bytes. Two publishers can write during the same second without hiding a change.
 
 ## Custom drivers
 

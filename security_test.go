@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -292,6 +293,9 @@ func (d *memoryDisk) LastModified(context.Context, string) (time.Time, error) {
 
 func (d *memoryDisk) Read(context.Context, string) (io.ReadCloser, error) {
 	d.reads++
+	if d.failure {
+		return nil, errors.New("shared storage unavailable")
+	}
 	return io.NopCloser(bytes.NewReader(d.body)), nil
 }
 
@@ -329,14 +333,31 @@ func TestMaxMindStorageRefreshAndAtomicInstall(t *testing.T) {
 		}
 	}
 	assertCity("Exampleford")
+	first := location.CachedReaderForTest()
+	if first == nil {
+		t.Fatal("missing initial reader")
+	}
 	c.Entries["192.0.2.0/24"]["city"] = map[string]any{"names": map[string]any{"en": "NewCity"}}
-	disk.body, disk.version = syntheticMMDB(t, c), disk.version.Add(time.Second)
+	disk.body = syntheticMMDB(t, c) // Multiple uploads can share one timestamp.
 	assertCity("Exampleford")
-	if disk.reads != 1 || disk.checks != 1 {
+	if disk.reads != 1 || disk.checks != 0 || first != location.CachedReaderForTest() {
 		t.Fatalf("refresh before TTL: %+v", disk)
 	}
 	expire()
 	assertCity("NewCity")
+	second := location.CachedReaderForTest()
+	if second == first {
+		t.Fatal("reader was not replaced")
+	}
+	expire()
+	assertCity("NewCity")
+	if location.CachedReaderForTest() != second {
+		t.Fatal("unchanged refresh replaced reader")
+	}
+	version, err := os.ReadFile(filename + ".version")
+	if err != nil || string(version) != fmt.Sprintf("%x", sha256.Sum256(disk.body)) {
+		t.Fatal("version differs from downloaded bytes", err)
+	}
 	disk.failure = true
 	expire()
 	assertCity("NewCity")
@@ -348,6 +369,9 @@ func TestMaxMindStorageRefreshAndAtomicInstall(t *testing.T) {
 		t.Fatalf("corrupt install error: %v", err)
 	}
 	assertCity("NewCity")
+	if location.CachedReaderForTest() != second {
+		t.Fatal("failed install replaced reader")
+	}
 	source := writeSyntheticMMDB(t, c)
 	if err := db.Install(t.Context(), source); err != nil {
 		t.Fatal(err)
@@ -396,6 +420,24 @@ func TestMaxMindUpdate(t *testing.T) {
 	c := maxMindFixture(t)
 	validDB := syntheticMMDB(t, c)
 	valid := archiveBytes(t, archiveEntry{"edition/synthetic.mmdb", tar.TypeReg, validDB})
+	zr, err := gzip.NewReader(bytes.NewReader(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trailing bytes.Buffer
+	zw := gzip.NewWriter(&trailing)
+	if _, err := io.Copy(zw, zr); err != nil {
+		t.Fatal(err)
+	}
+	if err := zr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zw.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	const key = "test-update-key"
 	for _, tt := range []struct {
 		name      string
@@ -416,6 +458,9 @@ func TestMaxMindUpdate(t *testing.T) {
 		{name: "tar slip after candidate", body: archiveBytes(t,
 			archiveEntry{"safe.mmdb", tar.TypeReg, validDB},
 			archiveEntry{"../bad", tar.TypeReg, nil}), status: 200, wantError: location.ErrArchiveInvalid},
+		{name: "tar suffix", body: trailing.Bytes(), status: 200, wantError: location.ErrArchiveInvalid},
+		{name: "duplicate", body: archiveBytes(t, archiveEntry{"a.mmdb", tar.TypeReg, validDB}, archiveEntry{"b.mmdb", tar.TypeReg, validDB}), status: 200, wantError: location.ErrArchiveInvalid},
+		{name: "extra member", body: append(bytes.Clone(valid), valid...), status: 200, wantError: location.ErrArchiveInvalid},
 		{name: "absolute", body: archiveBytes(t, archiveEntry{"/bad.mmdb", tar.TypeReg, validDB}),
 			status: 200, wantError: location.ErrArchiveInvalid},
 		{name: "symlink", body: archiveBytes(t, archiveEntry{"bad.mmdb", tar.TypeSymlink, nil}),
@@ -728,6 +773,8 @@ func TestMaxMindLocalDatabaseTypeAndFallback(t *testing.T) {
 		{database: "GeoIP2-Enterprise", mode: "city"},
 		{database: "GeoIP2-Enterprise", mode: "country"},
 		{database: "GeoLite2-ASN", mode: "country"},
+		{database: "Custom-Country", mode: "country"},
+		{database: "Custom-City", mode: "city"},
 		{database: "GeoLite2-City", mode: "city", country: "GB", city: "Exampleford"},
 		{database: "GeoLite2-Country", mode: "country", country: "GB"},
 	} {

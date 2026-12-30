@@ -1,7 +1,7 @@
 # laravel-go-location
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-location/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-location/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-location) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-location/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%2066%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-location/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-location/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-location) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-location/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%2066%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Go port of [`stevebauman/location`](https://github.com/stevebauman/location): IP address geolocation with pluggable drivers, fallbacks, MaxMind DB, and testing fakes.
@@ -137,7 +137,7 @@ Read the [documentation](docs/index.md) for [getting started](docs/getting-start
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-42 tests · 66 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+44 tests · 66 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -152,7 +152,7 @@ Issues and pull requests are welcome, of any size: bug reports, failing test cas
 
 ## Credits
 
-Based on [`stevebauman/location`](https://github.com/stevebauman/location) (MIT). Uses [`github.com/oschwald/maxminddb-golang/v2`](https://github.com/oschwald/maxminddb-golang) (ISC) for reading user-supplied MaxMind `.mmdb` databases. Third-party licence notices are kept in [NOTICE](NOTICE).
+Based on [`stevebauman/location`](https://github.com/stevebauman/location) (MIT). Uses [`laravel-go-mmdb`](https://github.com/bowerbird-si/laravel-go-mmdb) (MIT) for reading user-supplied MaxMind `.mmdb` databases. Third-party licence notices are kept in [NOTICE](NOTICE).
 
 ## Status and licence
 

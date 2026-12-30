@@ -147,3 +147,13 @@ func TestMaxMindDownloadRedirectEnforcesDialPolicy(t *testing.T) {
 type testTransportFunc func(*http.Request) (*http.Response, error)
 
 func (f testTransportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestShortClientTimeout(t *testing.T) {
+	const budget = 250 * time.Millisecond
+	supplied := &http.Client{Timeout: budget}
+	client := (HTTPConfig{HTTPClient: supplied}).client(t.Context())
+	transport := client.Transport.(*http.Transport)
+	if transport.TLSHandshakeTimeout != budget || transport.ResponseHeaderTimeout != budget || supplied.Transport != nil {
+		t.Fatal("client budget or original transport changed")
+	}
+}

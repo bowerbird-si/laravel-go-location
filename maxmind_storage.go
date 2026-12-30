@@ -2,18 +2,20 @@ package location
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+	"sync"
 	"time"
 
-	"github.com/oschwald/maxminddb-golang/v2"
+	"github.com/bowerbird-si/laravel-go-mmdb"
 )
 
 // StorageDisk is the streaming subset of PHP's Filesystem used by LocalMaxMindDatabase.
-// LastModified must change when a different database is published. Write should
+// LastModified is retained for compatibility. Refresh hashes the bytes read at each TTL. Write should
 // replace the remote object atomically, publishing only a complete stream.
 type StorageDisk interface {
 	LastModified(ctx context.Context, path string) (time.Time, error)
@@ -77,25 +79,18 @@ func (db *LocalMaxMindDatabase) expired() bool {
 }
 
 func (db *LocalMaxMindDatabase) refresh(ctx context.Context) error {
-	modified, err := db.disk.LastModified(ctx, db.storagePath)
-	if err != nil {
-		return maxMindError(ErrDatabaseInvalid, "check shared database version", "")
-	}
-	if _, err := os.Stat(db.path); err == nil {
-		if db.matchesVersion(modified) {
-			return nil
-		}
-	}
 	source, err := db.disk.Read(ctx, db.storagePath)
 	if err != nil || source == nil {
 		return maxMindError(ErrDatabaseInvalid, "read shared database", "")
 	}
 	defer source.Close()
-	return db.store(ctx, source, func() error { return db.writeVersion(modified) })
+	return db.store(ctx, source, func(digest string) error { return db.writeVersion(digest) })
 }
 
 // Install validates and atomically replaces the local database, as in PHP's
 // LocalMaxMindDatabase::install. When configured, it also publishes to shared storage.
+// Verification runs synchronously under the database file lock. On platforms
+// without flock the lock is process-local.
 func (db *LocalMaxMindDatabase) Install(ctx context.Context, sourcePath string) error {
 	return db.locked(ctx, true, func() error {
 		source, err := os.Open(sourcePath)
@@ -103,18 +98,16 @@ func (db *LocalMaxMindDatabase) Install(ctx context.Context, sourcePath string) 
 			return maxMindError(ErrDatabaseInvalid, "open source database", "")
 		}
 		defer source.Close()
-		return db.store(ctx, source, func() error {
-			if db.disk == nil {
-				info, err := os.Stat(db.path)
-				if err != nil {
-					return maxMindError(ErrDatabaseInvalid, "stat installed database", "")
-				}
-				if err := db.writeVersion(info.ModTime()); err != nil {
+		return db.store(ctx, source, func(digest string) error {
+			if db.disk != nil {
+				if err := db.publish(ctx); err != nil {
 					return err
 				}
-				return db.markChecked()
 			}
-			return db.publish(ctx)
+			if err := db.writeVersion(digest); err != nil {
+				return err
+			}
+			return db.markChecked()
 		})
 	})
 }
@@ -130,23 +123,17 @@ func (db *LocalMaxMindDatabase) publish(ctx context.Context) error {
 		_ = db.markChecked()
 		return maxMindError(ErrDatabaseInvalid, "publish database", "")
 	}
-	modified, err := db.disk.LastModified(ctx, db.storagePath)
-	if err != nil {
-		return maxMindError(ErrDatabaseInvalid, "check published database version", "")
-	}
-	if err := db.writeVersion(modified); err != nil {
-		return err
-	}
-	return db.markChecked()
+	return nil
 }
 
-func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, committed func() error) error {
+func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, committed func(string) error) error {
 	temp, err := os.CreateTemp(db.Directory(), ".maxmind-install-*")
 	if err != nil {
 		return maxMindError(ErrDatabaseInvalid, "create temporary database", "")
 	}
 	defer os.Remove(temp.Name())
-	n, copyErr := io.Copy(temp, io.LimitReader(contextReader{ctx, source}, limitPlusOne(db.maxBytes)))
+	hash := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(temp, hash), io.LimitReader(contextReader{ctx, source}, limitPlusOne(db.maxBytes)))
 	closeErr := temp.Close()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -154,16 +141,27 @@ func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, com
 	if copyErr != nil || closeErr != nil || n > db.maxBytes {
 		return maxMindError(ErrDatabaseInvalid, "copy database", "")
 	}
-	reader, err := maxminddb.Open(temp.Name())
+	digest := hex.EncodeToString(hash.Sum(nil))
+	localReaders.Lock()
+	old := localReaders.current
+	localReaders.Unlock()
+	if old.digest == digest {
+		if info, err := os.Stat(db.path); err == nil && old.matches(db.path, info) {
+			if meta, err := old.reader.Metadata(); err == nil && compatibleMMDBType(meta.DatabaseType, db.localType) {
+				return committed(digest)
+			}
+		}
+	}
+	reader, err := mmdb.Open(temp.Name(), mmdb.WithMaxFileSize(db.maxBytes))
 	if err != nil {
 		return maxMindError(ErrDatabaseInvalid, "open candidate database", "")
 	}
 	verifyErr := reader.Verify()
-	dbType := reader.Metadata.DatabaseType
-	closeErr = reader.Close()
-	if verifyErr != nil || closeErr != nil {
+	meta, metaErr := reader.Metadata()
+	if verifyErr != nil || metaErr != nil {
 		return maxMindError(ErrDatabaseInvalid, "verify candidate database", "")
 	}
+	dbType := meta.DatabaseType
 	if !compatibleMMDBType(dbType, db.localType) {
 		return maxMindError(ErrDatabaseInvalid, "verify candidate database type", "")
 	}
@@ -176,10 +174,20 @@ func (db *LocalMaxMindDatabase) store(ctx context.Context, source io.Reader, com
 			return maxMindError(ErrDatabaseInvalid, "invalidate database version", "")
 		}
 	}
-	if err := os.Rename(temp.Name(), db.path); err != nil {
+	info, err := os.Stat(temp.Name())
+	if err != nil {
+		return maxMindError(ErrDatabaseInvalid, "stat candidate database", "")
+	}
+	localReaders.Lock()
+	err = os.Rename(temp.Name(), db.path)
+	if err == nil {
+		localReaders.current = localReader{db.path, info, reader, digest}
+	}
+	localReaders.Unlock()
+	if err != nil {
 		return maxMindError(ErrDatabaseInvalid, "replace database", "")
 	}
-	return committed()
+	return committed(digest)
 }
 
 func (db *LocalMaxMindDatabase) locked(ctx context.Context, wait bool, fn func() error) error {
@@ -203,22 +211,8 @@ func (db *LocalMaxMindDatabase) locked(ctx context.Context, wait bool, fn func()
 	return fn()
 }
 
-func (db *LocalMaxMindDatabase) matchesVersion(modified time.Time) bool {
-	f, err := openRegularNoFollow(db.path + ".version")
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	version, err := io.ReadAll(io.LimitReader(f, 64))
-	return err == nil && string(version) == versionString(modified)
-}
-
-func versionString(modified time.Time) string {
-	return strconv.FormatInt(modified.UnixNano(), 10)
-}
-
-func (db *LocalMaxMindDatabase) writeVersion(modified time.Time) error {
-	if err := db.writeMetadata(".version", versionString(modified)); err != nil {
+func (db *LocalMaxMindDatabase) writeVersion(digest string) error {
+	if err := db.writeMetadata(".version", digest); err != nil {
 		return maxMindError(ErrDatabaseInvalid, "write database version", "")
 	}
 	return nil
@@ -243,4 +237,44 @@ func (db *LocalMaxMindDatabase) writeMetadata(suffix, value string) error {
 		return err
 	}
 	return os.Rename(f.Name(), db.path+suffix)
+}
+
+// MaxMindDriver has value receivers and can be created as a literal. Keep one
+// process-wide slot so copies reuse a reader without retaining every path seen.
+type localReader struct {
+	path   string
+	info   os.FileInfo
+	reader *mmdb.Reader
+	digest string
+}
+
+func (old localReader) matches(path string, info os.FileInfo) bool {
+	return old.path == path && old.info != nil && os.SameFile(old.info, info) && old.info.Size() == info.Size() && old.info.ModTime() == info.ModTime()
+}
+
+var localReaders struct {
+	sync.Mutex
+	current localReader
+}
+
+func loadLocalReader(path string, limit int64) (*mmdb.Reader, error) {
+	localReaders.Lock()
+	defer localReaders.Unlock()
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, maxMindError(ErrNotFound, "open database", "")
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, maxMindError(ErrDatabaseInvalid, "open database", "")
+	}
+	old := localReaders.current
+	if old.matches(path, info) {
+		return old.reader, nil
+	}
+	r, err := mmdb.Open(path, mmdb.WithMaxFileSize(limit))
+	if err != nil {
+		return nil, maxMindError(ErrDatabaseInvalid, "open database", "")
+	}
+	localReaders.current = localReader{path: path, info: info, reader: r}
+	return r, nil
 }

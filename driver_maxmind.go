@@ -2,10 +2,10 @@ package location
 
 import (
 	"archive/tar"
+	"bufio"
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oschwald/maxminddb-golang/v2"
+	"github.com/bowerbird-si/laravel-go-mmdb"
 )
 
 // MaxMindConfig corresponds to PHP's location.maxmind settings.
@@ -110,18 +110,10 @@ func (d MaxMindDriver) Lookup(ctx context.Context, req Request) (Position, bool,
 	if err := ctx.Err(); err != nil {
 		return Position{}, false, err
 	}
-	info, err := os.Stat(filename)
-	if errors.Is(err, os.ErrNotExist) {
-		return Position{}, false, maxMindError(ErrNotFound, "open database", "")
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > databaseLimit(cfg.MaxDatabaseBytes) {
-		return Position{}, false, maxMindError(ErrDatabaseInvalid, "open database", "")
-	}
-	db, err := maxminddb.Open(filename)
+	db, err := loadLocalReader(filename, databaseLimit(cfg.MaxDatabaseBytes))
 	if err != nil {
-		return Position{}, false, maxMindError(ErrDatabaseInvalid, "open database", "")
+		return Position{}, false, err
 	}
-	defer db.Close()
 	return lookupMMDB(db, ip, locales, cfg.LocalType)
 }
 
@@ -147,25 +139,26 @@ type maxMindRecord struct {
 
 func compatibleMMDBType(dbType, localType string) bool {
 	if localType == "country" {
-		return strings.Contains(dbType, "Country")
+		return dbType == "GeoIP2-Country" || dbType == "GeoLite2-Country"
 	}
-	return strings.Contains(dbType, "City")
+	return dbType == "GeoIP2-City" || dbType == "GeoLite2-City"
 }
 
-func lookupMMDB(db *maxminddb.Reader, ip netip.Addr, locales []string, localType string) (Position, bool, error) {
-	if !compatibleMMDBType(db.Metadata.DatabaseType, localType) {
+func lookupMMDB(db *mmdb.Reader, ip netip.Addr, locales []string, localType string) (Position, bool, error) {
+	meta, err := db.Metadata()
+	if err != nil || !compatibleMMDBType(meta.DatabaseType, localType) {
 		return Position{}, false, maxMindError(ErrDatabaseInvalid, "lookup database", "database type does not support configured lookup")
 	}
-	result := db.Lookup(ip)
-	if result.Err() != nil {
+	result, found, err := db.GetAddr(ip)
+	if err != nil {
 		return Position{}, false, maxMindError(ErrDatabaseInvalid, "lookup database", "")
 	}
-	if !result.Found() {
+	if !found {
 		return Position{}, false, maxMindError(ErrNotFound, "lookup database", "")
 	}
 	var record maxMindRecord
 	if localType == "country" {
-		if err := result.DecodePath(&record.Country, "country"); err != nil {
+		if country, ok := result.Path("country"); ok && country.Decode(&record.Country) != nil {
 			return Position{}, false, maxMindError(ErrDatabaseInvalid, "decode country", "")
 		}
 	} else if err := result.Decode(&record); err != nil {
@@ -351,11 +344,13 @@ func urlContainsSecret(u *url.URL, secret string) bool {
 func extractMMDBArchive(ctx context.Context, src io.Reader, dst io.Writer, maxBytes int64) error {
 	const tarOverhead = 1 << 20
 	expanded := min(maxBytes, math.MaxInt64-tarOverhead-1) + tarOverhead
-	stream, err := gzip.NewReader(contextReader{ctx, src})
+	input := bufio.NewReader(contextReader{ctx, src})
+	stream, err := gzip.NewReader(input)
 	if err != nil {
 		return archiveError(err)
 	}
 	defer stream.Close()
+	stream.Multistream(false)
 
 	bounded := &io.LimitedReader{R: stream, N: expanded + 1}
 	archive := tar.NewReader(bounded)
@@ -370,7 +365,10 @@ func extractMMDBArchive(ctx context.Context, src io.Reader, dst io.Writer, maxBy
 		}
 		cleanName := header.Name
 		if header.Typeflag == tar.TypeDir {
-			cleanName = strings.TrimSuffix(cleanName, "/")
+			if strings.HasPrefix(cleanName, "/") {
+				return maxMindError(ErrArchiveInvalid, "extract archive", "unsafe entry")
+			}
+			cleanName = strings.TrimRight(cleanName, "/")
 			if cleanName == "" || cleanName == "." {
 				continue
 			}
@@ -383,8 +381,11 @@ func extractMMDBArchive(ctx context.Context, src io.Reader, dst io.Writer, maxBy
 			strings.ContainsAny(cleanName, "\\:\x00") || header.Size < 0 || header.Size > maxBytes {
 			return maxMindError(ErrArchiveInvalid, "extract archive", "unsafe entry")
 		}
-		if found || path.Ext(header.Name) != ".mmdb" {
+		if path.Ext(header.Name) != ".mmdb" {
 			continue
+		}
+		if found {
+			return maxMindError(ErrArchiveInvalid, "extract archive", "multiple databases")
 		}
 		if _, err := io.Copy(dst, contextReader{ctx, archive}); err != nil {
 			return archiveError(err)
@@ -394,8 +395,23 @@ func extractMMDBArchive(ctx context.Context, src io.Reader, dst io.Writer, maxBy
 
 	// Consume through the gzip trailer, checking the checksum and bounding padding.
 	// tar.Reader can reach EOF at the tar end marker before gzip reaches EOF.
-	if _, err := io.Copy(io.Discard, bounded); err != nil {
-		return archiveError(err)
+	var padding [4096]byte
+	for {
+		n, err := bounded.Read(padding[:])
+		for _, b := range padding[:n] {
+			if b != 0 {
+				return maxMindError(ErrArchiveInvalid, "extract archive", "unexpected tar data")
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return archiveError(err)
+		}
+	}
+	if _, err := input.ReadByte(); err != io.EOF {
+		return maxMindError(ErrArchiveInvalid, "extract archive", "unexpected gzip data")
 	}
 	if bounded.N == 0 || !found {
 		return maxMindError(ErrArchiveInvalid, "extract archive", "archive exceeds limits or contains no database")

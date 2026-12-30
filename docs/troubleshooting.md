@@ -56,7 +56,7 @@ Diagnose common setup, proxy, MaxMind, timeout, and testing errors when running 
 
 **Cause:**
 - `ErrNotFound`: the `.mmdb` file does not exist at `MAXMIND_LOCAL_PATH` or the IP is not present in the database.
-- `ErrDatabaseInvalid`: the file is corrupt, not a regular file, exceeds `MaxDatabaseBytes`, or fails `maxminddb.Reader.Verify()`.
+- `ErrDatabaseInvalid`: the file is corrupt, not a regular file, exceeds `MaxDatabaseBytes`, or fails `mmdb.Reader.Verify()`.
 - `ErrArchiveInvalid`: the downloaded `.tar.gz` contains unsafe paths (`..`, absolute paths, symlinks), has no `.mmdb` entry, or exceeds decompressed size limits.
 - `ErrResponseTooLarge`: the response exceeded `HTTPMaxResponseBytes` (1 MiB default for JSON APIs) or `MaxArchiveBytes` (256 MiB default for MaxMind downloads).
 

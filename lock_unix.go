@@ -35,10 +35,6 @@ func lockDatabase(ctx context.Context, name string, wait bool) (func(), error) {
 	}
 }
 
-func openRegularNoFollow(name string) (*os.File, error) {
-	return openRegular(name, os.O_RDONLY, 0)
-}
-
 func openRegular(name string, flags int, perm os.FileMode) (*os.File, error) {
 	// Nonblocking open lets the descriptor check reject a FIFO without waiting.
 	file, err := os.OpenFile(name, flags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, perm)

@@ -141,6 +141,8 @@ func GetForRequest(r *web.Request) (location.Position, bool) {
 // GetForRequestIP looks up an explicit IP as in PHP's Location::get($ip),
 // retaining the request's headers and direct peer. An empty IP uses the
 // testing IP when enabled or the framework's client IP otherwise.
+// Pass a non-nil request. An explicit IP does not change the Cloudflare headers,
+// which describe the original request. Use Get for an unrelated address.
 func GetForRequestIP(r *web.Request, ip string) (location.Position, bool) {
 	ctx := r.Context()
 	svc := serviceFrom(ctx)

@@ -99,14 +99,13 @@ Assets protected by this package:
 - **Tar archive extraction (`MaxMind.Update`):** Accepts only validated relative directories and
   regular files; rejects non-regular entries (symlinks, hardlinks, devices, FIFOs), path traversal
   (`..`, absolute paths, Windows separators, NUL bytes), and oversized entries. Extracts into a
-  private temporary file in the target directory, verifies it with `maxminddb.Open` + `Verify()`,
+  private temporary file in the target directory, verifies it with `mmdb.Open` + `Verify()`,
   and atomically renames it under an exclusive `.lock` file. Sidecar `.version` and `.checked`
-  files are written via temporary file + rename; on Unix, `.version` reads (bounded to 64 bytes)
-  and `.lock` opens refuse symlinks (`O_NOFOLLOW`) and require regular files. Database type is
+  files are written via temporary file + rename; on Unix, `.lock` opens refuse symlinks (`O_NOFOLLOW`) and require regular files. Database type is
   checked against `LocalType`. Note that `Verify()` runs synchronously under the lookup lock and
   portable locking on non-Unix platforms is process-local.
-- **Binary `.mmdb` parsing:** Delegated to the pure-Go ISC-licensed
-  `github.com/oschwald/maxminddb-golang/v2` reader.
+- **Binary `.mmdb` parsing:** Delegated to the pure-Go
+  `github.com/bowerbird-si/laravel-go-mmdb` reader.
 
 ## Fuzz targets
 

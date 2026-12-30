@@ -58,6 +58,7 @@ func validateEndpoint(raw string, requireHTTPS bool) (*url.URL, error) {
 }
 
 // RedactURL removes userinfo and fragments and redacts query values outside the public allowlist.
+// It preserves the path. Use SanitizeError for logs that should contain only the URL origin.
 func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Opaque != "" || u.Hostname() == "" {
@@ -125,6 +126,9 @@ func (cfg HTTPConfig) client(ctx context.Context) *http.Client {
 	var client http.Client
 	if cfg.HTTPClient != nil {
 		client = *cfg.HTTPClient
+		if client.Timeout > 0 {
+			cfg.Timeout = min(cfg.Timeout, client.Timeout)
+		}
 	}
 	if client.Transport == nil {
 		timeout := cfg.ConnectTimeout

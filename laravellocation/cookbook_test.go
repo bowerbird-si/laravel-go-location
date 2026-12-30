@@ -122,7 +122,7 @@ func (d fallbackCityDriver) Lookup(ctx context.Context, req location.Request) (l
 
 func TestCookbookMaxMindAndCustomDriverWrapper(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "synthetic.mmdb")
-	if err := os.WriteFile(dbPath, syntheticCountryMMDB(t, "192.0.2.0/24", "GB", "United Kingdom"), 0600); err != nil {
+	if err := os.WriteFile(dbPath, syntheticPlaceMMDB(t, "GeoLite2-Country", "192.0.2.0/24", "GB", "United Kingdom"), 0600); err != nil {
 		t.Fatal(err)
 	}
 

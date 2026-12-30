@@ -6,6 +6,18 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** local lookup accepts the four GeoLite2 and GeoIP2 City and Country editions. Archives must contain exactly one database and only zero padding after the tar end marker.
+- Reuse the Bowerbird MMDB reader and replace it after a verified update.
+- Track shared databases by SHA-256. Refresh reads the object once per TTL.
+- The default HTTP transport respects a shorter timeout on a supplied client.
+- The exported `Version` constant now reports `0.4.0`.
+
+### Migration from 0.3
+
+Replace custom database type names with the matching MaxMind edition. For example, use `GeoLite2-City` instead of `Custom-City`. The next refresh replaces timestamp sidecars automatically. Replace checks for the old `Version` value of `0.1.0` with `0.4.0`.
+
 ## [0.3.0] - 2026-12-27
 
 Requires `go.laravel.com` v0.7.0 (was v0.4.0).

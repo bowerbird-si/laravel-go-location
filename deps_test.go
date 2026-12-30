@@ -11,7 +11,7 @@ import (
 
 func TestCoreImportBoundary(t *testing.T) {
 	for dir, allowed := range map[string]string{
-		".":            "github.com/oschwald/maxminddb-golang/v2",
+		".":            "github.com/bowerbird-si/laravel-go-mmdb",
 		"locationtest": "github.com/bowerbird-si/laravel-go-location",
 	} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))

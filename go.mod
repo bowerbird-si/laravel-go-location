@@ -5,7 +5,7 @@ go 1.27
 toolchain go1.27.5
 
 require (
-	github.com/oschwald/maxminddb-golang/v2 v2.10.0
+	github.com/bowerbird-si/laravel-go-mmdb v0.3.0
 	go.laravel.com v0.7.0
 )
 

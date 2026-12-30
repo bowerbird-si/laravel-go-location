@@ -29,7 +29,7 @@ For reporting vulnerabilities privately, see the [security policy](../SECURITY.m
 
 - `MaxMindDriver.Update` caps downloaded `.tar.gz` archives at `MaxArchiveBytes` (default 256 MiB) and decompressed `.mmdb` output at `MaxDatabaseBytes` (default 512 MiB), including trailing gzip padding.
 - Tar extraction accepts only validated relative directory and regular-file entries, rejecting `..` traversal, absolute paths, symlinks, hardlinks, and device/FIFO entries.
-- Candidate `.mmdb` files are written to a private temporary file in the destination directory, opened and verified via `maxminddb.Open` + `Verify()`, checked against `LocalType` (`city` vs `country`), and atomically renamed into place under an exclusive `.lock` file. Sidecar `.version` and `.checked` metadata files are atomically replaced via temporary files; on Unix, `.version` reads (bounded to 64 bytes) and `.lock` opens refuse symlinks (`O_NOFOLLOW`).
+- Candidate `.mmdb` files are written to a private temporary file in the destination directory, opened and verified via `mmdb.Open` + `Verify()`, checked against `LocalType` (`city` vs `country`), and atomically renamed into place under an exclusive `.lock` file. Sidecar `.version` and `.checked` metadata files are atomically replaced via temporary files; on Unix, `.lock` opens refuse symlinks (`O_NOFOLLOW`).
 
 ## What your application must still do
 

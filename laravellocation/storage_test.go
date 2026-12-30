@@ -22,7 +22,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestMaxMindSharedStorage(t *testing.T) {
-	db := syntheticCountryMMDB(t, "192.0.2.0/24", "GB", "United Kingdom")
+	db := syntheticPlaceMMDB(t, "GeoLite2-Country", "192.0.2.0/24", "GB", "United Kingdom")
 	archive := databaseArchive(t, db)
 	pkg := laravellocation.New(func(cfg *laravellocation.Config) {
 		cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -105,9 +105,9 @@ func databaseArchive(t *testing.T, db []byte) []byte {
 	return contents.Bytes()
 }
 
-// syntheticCountryMMDB builds a minimal synthetic MMDB v2.0 database in memory
+// syntheticPlaceMMDB builds a minimal synthetic MMDB v2.0 database in memory
 // containing one documentation-range CIDR entry, so no .mmdb binary is bundled.
-func syntheticCountryMMDB(t *testing.T, cidr, isoCode, countryName string) []byte {
+func syntheticPlaceMMDB(t *testing.T, dbType, cidr, isoCode, countryName string) []byte {
 	t.Helper()
 	prefix := netip.MustParsePrefix(cidr)
 	ip, bits := prefix.Addr().As16(), prefix.Bits()
@@ -177,7 +177,7 @@ func syntheticCountryMMDB(t *testing.T, cidr, isoCode, countryName string) []byt
 		encStr("binary_format_major_version"), encUint(5, 2, false),
 		encStr("binary_format_minor_version"), encUint(5, 0, false),
 		encStr("build_epoch"), encUint(9, 1700000000, true),
-		encStr("database_type"), encStr("GeoLite2-Country"),
+		encStr("database_type"), encStr(dbType),
 		encStr("description"), encMap(encStr("en"), encStr("Synthetic test")),
 		encStr("ip_version"), encUint(5, 6, false),
 		encStr("languages"), langArr,
@@ -185,4 +185,26 @@ func syntheticCountryMMDB(t *testing.T, cidr, isoCode, countryName string) []byt
 		encStr("record_size"), encUint(5, 24, false),
 	)...)
 	return db
+}
+
+func TestDefaultMaxMindUpdateURL(t *testing.T) {
+	db := syntheticPlaceMMDB(t, "GeoLite2-City", "192.0.2.0/24", "GB", "United Kingdom")
+	archive := databaseArchive(t, db)
+	path := filepath.Join(t.TempDir(), "local.mmdb")
+	pkg := laravellocation.New(func(cfg *laravellocation.Config) {
+		cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			q := r.URL.Query()
+			if r.URL.Scheme != "https" || r.URL.Host != "download.maxmind.com" || r.URL.Path != "/app/geoip_download_by_token" || q.Get("edition_id") != "GeoLite2-City" || q.Get("license_key") != "sample+key" || q.Get("suffix") != "tar.gz" {
+				t.Fatal("unexpected default download request")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(archive))}, nil
+		})}
+	})
+	app := openApp(t, appOptions(t, map[string]string{"LOCATION_DRIVER": "maxmind", "LOCATION_FALLBACKS": "none", "MAXMIND_LICENSE_KEY": "sample+key", "MAXMIND_LOCAL_PATH": path}, pkg))
+	if err := app.Call(t.Context(), console.New(nil, io.Discard, io.Discard), "location:update"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, db) {
+		t.Fatal("default download was not installed", err)
+	}
 }

@@ -115,4 +115,4 @@ pkg := laravellocation.New(func(cfg *laravellocation.Config) {
 go run . location:update
 ```
 
-**How it works and pitfalls:** `MaxMindDriver.Update` validates every tar entry before extracting the `.mmdb` file to a private temporary file, verifies the database with `maxminddb.Open` and `Verify()`, atomically renames it under a `.lock` file, and uploads it to `MAXMIND_STORAGE_DISK`. If the shared disk is later unreachable, web instances continue serving their last local `.mmdb` file until the disk recovers.
+**How it works and pitfalls:** `MaxMindDriver.Update` validates every tar entry before extracting the `.mmdb` file to a private temporary file, verifies the database with `mmdb.Open` and `Verify()`, atomically renames it under a `.lock` file, and uploads it to `MAXMIND_STORAGE_DISK`. If the shared disk is later unreachable, web instances continue serving their last local `.mmdb` file until the disk recovers.
